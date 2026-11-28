@@ -8,6 +8,13 @@ export const CAMPI = [
   { id: 'pau_dos_ferros', nome: 'Campus Pau dos Ferros' },
 ];
 
+export const CAMPUS_NAMES = {
+  mossoro: 'Campus Mossoró',
+  angicos: 'Campus Angicos',
+  caraubas: 'Campus Caraúbas',
+  pau_dos_ferros: 'Campus Pau dos Ferros',
+};
+
 export const INITIAL_ROOMS = [
   // Campus Mossoró - Ala Masculina
   {
@@ -446,7 +453,7 @@ export const INITIAL_SUPLENTES = [
     alaRecomendada: 'Masculina',
     classificacaoEdital: '1º Suplente Geral (L1 - Renda)',
     contato: '(84) 99182-3344',
-    email: 'matheus.alencar@ufersa.br',
+    email: 'matheus.alencar@alunos.ufersa.edu.br',
   },
   {
     id: 'suplente-2',
@@ -458,7 +465,7 @@ export const INITIAL_SUPLENTES = [
     alaRecomendada: 'Feminina',
     classificacaoEdital: '1ª Suplente Feminina (L2 - PPI)',
     contato: '(84) 99488-7711',
-    email: 'fernanda.bezerra@ufersa.br',
+    email: 'fernanda.bezerra@alunos.ufersa.edu.br',
   },
   {
     id: 'suplente-3',
@@ -470,7 +477,7 @@ export const INITIAL_SUPLENTES = [
     alaRecomendada: 'Masculina',
     classificacaoEdital: '1º Suplente Angicos (Ampla)',
     contato: '(84) 99321-9988',
-    email: 'joao.queiroz@ufersa.br',
+    email: 'joao.queiroz@alunos.ufersa.edu.br',
   },
 ];
 

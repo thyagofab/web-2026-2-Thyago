@@ -1,10 +1,22 @@
 import { useState } from 'react';
 import { X, Building, Check } from 'lucide-react';
 
-export default function NewRoomModal({ isOpen, onClose, campi, onConfirmCreateRoom }) {
-  const camposList = campi.filter((c) => c.id !== 'todos');
+export default function NewRoomModal({
+  isOpen,
+  onClose,
+  campi,
+  currentRole,
+  selectedCampus,
+  onConfirmCreateRoom,
+}) {
+  const isCoae = currentRole === 'gestor_coae';
+  const camposList = campi.filter((c) =>
+    c.id !== 'todos' && (!isCoae || selectedCampus === 'todos' || c.id === selectedCampus)
+  );
 
-  const [campusId, setCampusId] = useState(camposList[0]?.id || '');
+  const [campusId, setCampusId] = useState(
+    isCoae && selectedCampus !== 'todos' ? selectedCampus : camposList[0]?.id || 'mossoro'
+  );
   const [numero, setNumero] = useState('');
   const [ala, setAla] = useState('Masculina');
   const [bloco, setBloco] = useState('');
@@ -26,7 +38,8 @@ export default function NewRoomModal({ isOpen, onClose, campi, onConfirmCreateRo
     e.preventDefault();
 
     const newErrors = {};
-    if (!campusId) newErrors.campusId = 'Selecione o campus.';
+    const effectiveCampus = isCoae && selectedCampus !== 'todos' ? selectedCampus : campusId;
+    if (!effectiveCampus) newErrors.campusId = 'Selecione o campus.';
     const numeroNormalizado = numero.trim();
     const blocoNormalizado = bloco.trim();
     if (!numeroNormalizado) {
@@ -61,7 +74,7 @@ export default function NewRoomModal({ isOpen, onClose, campi, onConfirmCreateRo
     const novoQuarto = {
       id: `${numeroNormalizado}-${Date.now().toString().slice(-4)}`,
       numero: `Quarto ${numeroNormalizado}`,
-      campusId,
+      campusId: effectiveCampus,
       ala,
       bloco: blocoNormalizado,
       capacidade: capacidadeNum,
@@ -98,7 +111,8 @@ export default function NewRoomModal({ isOpen, onClose, campi, onConfirmCreateRo
           <div>
             <label className="block font-semibold text-slate-700 mb-1">Campus:</label>
             <select
-              value={campusId}
+              value={isCoae && selectedCampus !== 'todos' ? selectedCampus : campusId}
+              disabled={isCoae && selectedCampus !== 'todos'}
               onChange={(e) => setCampusId(e.target.value)}
               className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:outline-none ${
                 errors.campusId ? 'border-rose-400 focus:ring-rose-400' : 'border-slate-300 focus:ring-ufersa-green-500'

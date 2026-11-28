@@ -15,9 +15,11 @@ export default function Sidebar({
   activeTab,
   setActiveTab,
   currentRole,
+  currentStudentUser,
   imminentVacanciesCount,
   academicAlertsCount,
   pendingDemandsCount,
+  studentOpenDemandsCount = 0,
   mobileOpen,
   setMobileOpen,
 }) {
@@ -93,15 +95,18 @@ export default function Sidebar({
       label: 'Meu Acesso Morador',
       sublabel: 'Dados da Vaga & Concessão',
       icon: User,
-      badge: 'Ativo',
-      badgeColor: 'bg-ufersa-green-100 text-ufersa-green-800 border-ufersa-green-300',
+      badge: currentStudentUser?.status === 'Aguardando Posse' ? 'Posse Pendente' : 'Ativo',
+      badgeColor:
+        currentStudentUser?.status === 'Aguardando Posse'
+          ? 'bg-sky-100 text-sky-800 border-sky-300'
+          : 'bg-ufersa-green-100 text-ufersa-green-800 border-ufersa-green-300',
     },
     {
       id: 'demands',
       label: 'Minhas Demandas',
       sublabel: 'Solicitação de Manutenção 24h',
       icon: Wrench,
-      badge: pendingDemandsCount > 0 ? `${pendingDemandsCount}` : null,
+      badge: studentOpenDemandsCount > 0 ? `${studentOpenDemandsCount}` : null,
       badgeColor: 'bg-sky-100 text-sky-800 border-sky-300',
     },
     {
@@ -109,13 +114,18 @@ export default function Sidebar({
       label: 'Meu Recadastramento',
       sublabel: 'Renovação Semestre 2026.1',
       icon: ClipboardList,
-      badge: 'Aberto',
-      badgeColor: 'bg-amber-100 text-amber-800 border-amber-300',
+      badge: currentStudentUser?.recadastramentoStatus || 'Aberto',
+      badgeColor:
+        currentStudentUser?.recadastramentoStatus === 'Aprovado'
+          ? 'bg-ufersa-green-100 text-ufersa-green-800 border-ufersa-green-300'
+          : currentStudentUser?.recadastramentoStatus === 'Desligamento Pendente'
+          ? 'bg-rose-100 text-rose-800 border-rose-300'
+          : 'bg-amber-100 text-amber-800 border-amber-300',
     },
     {
       id: 'academic',
-      label: 'Situação Acadêmica',
-      sublabel: 'Comprovação & Disciplinas',
+      label: 'Minha Situação Acadêmica',
+      sublabel: 'Comprovação & Regularidade',
       icon: GraduationCap,
       badge: null,
     },
@@ -135,7 +145,7 @@ export default function Sidebar({
       ? studentNavItems
       : currentRole === 'gestor_coae'
       ? managerNavItems.filter((item) => !['audit_logs', 'student_portal'].includes(item.id))
-      : managerNavItems),
+      : managerNavItems.filter((item) => item.id !== 'student_portal')),
     chatItem,
   ];
 

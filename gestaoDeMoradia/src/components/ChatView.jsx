@@ -17,11 +17,18 @@ import { useAuth } from '../context/useAuth';
 import { createChatSocket, DEFAULT_WS_URL } from '../services/chatSocket';
 import { uploadProfileImage } from '../services/profileService';
 
-const MEMORY_SUGGESTIONS = [
-  'Olá! Meu nome preferido é Thyago, estudo Ciência da Computação e costumo estudar após as 20h no Quarto 101. Guarde essas informações na memória.',
-  'Com base no que conversamos antes, qual é o meu curso, meu quarto e em qual horário costumo estudar?',
-  'Quais são as regras de matrícula mínima e reprovação para manter minha vaga na moradia da UFERSA?',
-];
+const SUGGESTIONS_BY_ROLE = {
+  morador: [
+    'Qual é a situação atual da minha vaga, assinatura de termo e recadastramento?',
+    'Quais são as exigências de matrícula mínima e limite de reprovações para manter o benefício?',
+    'Como funciona a abertura e o acompanhamento de solicitações de manutenção no meu quarto?',
+  ],
+  gestor: [
+    'Apresente um resumo geral da ocupação das moradias e das demandas pendentes.',
+    'Quais são os critérios normativos da UFERSA para desligamento e convocação de suplentes?',
+    'Como proceder quando um morador tranca o semestre ou acumula Auxílio Transporte?',
+  ],
+};
 
 export default function ChatView() {
   const { authTokens, currentUser } = useAuth();
@@ -244,13 +251,16 @@ export default function ChatView() {
         {messages.length === 0 && !waiting && (
           <div className="max-w-xl mx-auto mt-6 space-y-4 text-center">
             <p className="text-sm text-slate-500">
-              O agente possui <strong>memória persistente no DynamoDB</strong> vinculada ao seu usuário Cognito (mesmo recarregando a página, ele lembra do histórico e do seu perfil).
+              Tire dúvidas sobre normas da moradia estudantil, situação da vaga, recadastramento ou demandas. O assistente mantém o histórico da sua conversa salvo automaticamente.
             </p>
             <div className="space-y-2 text-left">
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 text-center">
-                Sugestões para testar memória em sala:
+                Perguntas rápidas sugeridas:
               </p>
-              {MEMORY_SUGGESTIONS.map((sug, idx) => (
+              {(currentUser?.role === 'morador'
+                ? SUGGESTIONS_BY_ROLE.morador
+                : SUGGESTIONS_BY_ROLE.gestor
+              ).map((sug, idx) => (
                 <button
                   key={idx}
                   type="button"
@@ -258,7 +268,7 @@ export default function ChatView() {
                   onClick={() => sendTextMessage(sug)}
                   className="w-full text-left text-xs p-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 transition cursor-pointer disabled:opacity-50"
                 >
-                  “{sug}”
+                  {sug}
                 </button>
               ))}
             </div>

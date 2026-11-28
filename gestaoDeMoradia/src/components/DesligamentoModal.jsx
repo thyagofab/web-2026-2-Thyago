@@ -5,6 +5,7 @@ export default function DesligamentoModal({
   isOpen,
   onClose,
   morador,
+  currentRole,
   onConfirmDesligamento,
 }) {
   const [motivo, setMotivo] = useState('Término Regular de Curso');
@@ -13,7 +14,8 @@ export default function DesligamentoModal({
   const [confirmText, setConfirmText] = useState('');
   const [errors, setErrors] = useState({});
 
-  if (!isOpen || !morador) return null;
+  // Regra de Negócio: Morador jamais pode acessar ou instaurar desligamento
+  if (!isOpen || !morador || currentRole === 'morador') return null;
 
   const primeiroNome = morador.nome.trim().split(' ')[0];
 

@@ -61,7 +61,10 @@ export default function DashboardView({
       resident.componentesMatriculados < 4 ||
       resident.acumulaAuxilioTransporte
   );
-  const pendingDemands = demands.filter(
+  const filteredDemands = selectedCampus === 'todos'
+    ? demands
+    : demands.filter((d) => d.campusId === selectedCampus);
+  const pendingDemands = filteredDemands.filter(
     (demand) => demand.status === 'Pendente' || demand.status === 'Em Análise'
   );
   const averageStay = filteredResidents.length

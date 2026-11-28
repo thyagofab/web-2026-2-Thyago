@@ -24,6 +24,7 @@ import { fetchPersistedSgmState, persistSgmState } from './services/profileServi
 
 import {
   CAMPI,
+  CAMPUS_NAMES,
   INITIAL_ROOMS,
   INITIAL_RESIDENTS,
   INITIAL_SUPLENTES,
@@ -45,8 +46,25 @@ const TAB_PATHS = {
 };
 
 const ROLE_PERMISSIONS = {
-  gestor_proae: Object.keys(TAB_PATHS),
-  gestor_coae: ['dashboard', 'infrastructure', 'allocations', 'academic', 'demands', 'chat'],
+  gestor_proae: [
+    'dashboard',
+    'infrastructure',
+    'allocations',
+    'academic',
+    'recadastramento',
+    'demands',
+    'audit_logs',
+    'chat',
+  ],
+  gestor_coae: [
+    'dashboard',
+    'infrastructure',
+    'allocations',
+    'academic',
+    'recadastramento',
+    'demands',
+    'chat',
+  ],
   morador: ['student_portal', 'demands', 'recadastramento', 'academic', 'chat'],
 };
 
@@ -69,19 +87,29 @@ export default function App() {
   const { currentUser, authTokens, isAuthenticated, logout } = useAuth();
   const activeToken = authTokens?.idToken || authTokens?.accessToken || '';
 
-  // Estado do Perfil e Campus ativo
   const currentRole = currentUser?.role || null;
+  const isManager = currentRole === 'gestor_proae' || currentRole === 'gestor_coae';
+
   const [selectedCampus, setSelectedCampus] = useState(() => currentUser?.campus || 'todos');
   const [activeTab, setActiveTab] = useState(() => getTabFromPath(window.location.pathname));
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cadastrarMembroModalOpen, setCadastrarMembroModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
 
+  // Garante escopo estrito de campus para Gestor COAE e Morador
+  const effectiveCampus =
+    currentRole === 'gestor_coae'
+      ? currentUser?.campus && currentUser.campus !== 'todos'
+        ? currentUser.campus
+        : 'mossoro'
+      : currentRole === 'morador'
+      ? currentUser?.campus || 'mossoro'
+      : selectedCampus;
+
   const navigateToTab = (tab, role = currentRole) => {
     const path = TAB_PATHS[tab];
     if (!path) return;
     if (!role || !ROLE_PERMISSIONS[role]?.includes(tab)) {
-      window.alert('Seu perfil não possui permissão para acessar esta página.');
       return;
     }
 
@@ -97,13 +125,19 @@ export default function App() {
       setSelectedCampus(user.campus || 'mossoro');
       navigateToTab('student_portal', user.role);
     } else if (user.role === 'gestor_coae') {
-      setSelectedCampus(user.campus || 'mossoro');
+      setSelectedCampus(user.campus && user.campus !== 'todos' ? user.campus : 'mossoro');
       navigateToTab('dashboard', user.role);
     } else {
       setSelectedCampus('todos');
       navigateToTab('dashboard', user.role);
     }
   };
+
+  const allowedTabsForRole = ROLE_PERMISSIONS[currentRole] || [];
+  const effectiveActiveTab =
+    allowedTabsForRole.length > 0 && !allowedTabsForRole.includes(activeTab)
+      ? allowedTabsForRole[0]
+      : activeTab;
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -113,13 +147,12 @@ export default function App() {
       return;
     }
 
-    const initialTab = getTabFromPath(window.location.pathname);
     const allowedTabs = ROLE_PERMISSIONS[currentRole] || [];
     if (allowedTabs.length === 0) return;
-    const safeTab = allowedTabs.includes(initialTab) ? initialTab : allowedTabs[0];
-    if (window.location.pathname !== TAB_PATHS[safeTab]) {
-      window.history.replaceState(null, '', TAB_PATHS[safeTab]);
+    if (window.location.pathname !== TAB_PATHS[effectiveActiveTab]) {
+      window.history.replaceState(null, '', TAB_PATHS[effectiveActiveTab]);
     }
+
     const handlePopState = () => {
       const requestedTab = getTabFromPath(window.location.pathname);
       const nextTab = allowedTabs.includes(requestedTab) ? requestedTab : allowedTabs[0];
@@ -132,9 +165,9 @@ export default function App() {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [currentRole, isAuthenticated]);
+  }, [currentRole, isAuthenticated, effectiveActiveTab]);
 
-  // Estados dos Dados Centrais (sincronizados com DynamoDB via api.thyago.soneca.web.ufersa.dev.br/state)
+  // Estados dos Dados Centrais
   const [rooms, setRooms] = useState(INITIAL_ROOMS);
   const [residents, setResidents] = useState(INITIAL_RESIDENTS);
   const [suplentes, setSuplentes] = useState(INITIAL_SUPLENTES);
@@ -144,23 +177,34 @@ export default function App() {
   const [syncBadge, setSyncBadge] = useState('');
 
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || !activeToken) return;
     let cancelled = false;
     fetchPersistedSgmState({ token: activeToken })
       .then((res) => {
         if (cancelled || !res?.state) return;
         const st = res.state;
-        if (Array.isArray(st.rooms)) setRooms(st.rooms);
-        if (Array.isArray(st.residents)) setResidents(st.residents);
-        if (Array.isArray(st.suplentes)) setSuplentes(st.suplentes);
-        if (Array.isArray(st.demands)) setDemands(st.demands);
-        if (Array.isArray(st.logs)) setLogs(st.logs);
+        if (currentRole === 'morador') {
+          // Mescla apenas os dados próprios do morador retornados pela API sem expor terceiros
+          if (Array.isArray(st.residents) && st.residents.length > 0) {
+            const mine = st.residents[0];
+            setResidents([mine]);
+          }
+          if (Array.isArray(st.demands)) {
+            setDemands(st.demands);
+          }
+        } else {
+          if (Array.isArray(st.rooms)) setRooms(st.rooms);
+          if (Array.isArray(st.residents)) setResidents(st.residents);
+          if (Array.isArray(st.suplentes)) setSuplentes(st.suplentes);
+          if (Array.isArray(st.demands)) setDemands(st.demands);
+          if (Array.isArray(st.logs)) setLogs(st.logs);
+        }
       })
       .catch((err) => console.warn('Aviso ao buscar estado inicial na API:', err));
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, activeToken]);
+  }, [isAuthenticated, activeToken, currentRole]);
 
   const syncToCloud = (nextPartial, actionType) => {
     const nextState = {
@@ -170,11 +214,11 @@ export default function App() {
       demands: nextPartial.demands ?? demands,
       logs: nextPartial.logs ?? logs,
     };
-    setSyncBadge(`Salvando em api.thyago.soneca.web.ufersa.dev.br...`);
+    setSyncBadge('Sincronizando em api.thyago.soneca.web.ufersa.dev.br...');
     persistSgmState({ state: nextState, actionType, token: activeToken })
       .then(() => {
         setSyncBadge(`✓ Persistido no DynamoDB (${actionType})`);
-        setTimeout(() => setSyncBadge(''), 3500);
+        setTimeout(() => setSyncBadge(''), 3200);
       })
       .catch((err) => {
         console.warn('Falha ao sincronizar estado na API:', err);
@@ -189,6 +233,7 @@ export default function App() {
   const [allocateModalOpen, setAllocateModalOpen] = useState(false);
   const [targetBedForAllocate, setTargetBedForAllocate] = useState(null);
   const [targetRoomForAllocate, setTargetRoomForAllocate] = useState(null);
+  const [initialSuplenteForAllocate, setInitialSuplenteForAllocate] = useState('');
 
   const [desligamentoModalOpen, setDesligamentoModalOpen] = useState(false);
   const [selectedResidentForDesligamento, setSelectedResidentForDesligamento] = useState(null);
@@ -196,30 +241,146 @@ export default function App() {
   const [newDemandModalOpen, setNewDemandModalOpen] = useState(false);
   const [newRoomModalOpen, setNewRoomModalOpen] = useState(false);
 
-  // Usuário padrão logado quando em visão do Morador
+  // Identificação estrita do Morador logado (nunca vaza cadastro de outro discente)
+  const matchedResident = residents.find(
+    (r) =>
+      currentUser?.email &&
+      r.email?.toLowerCase() === currentUser.email.toLowerCase()
+  );
+
   const currentStudentUser =
-    residents.find(
-      (resident) =>
-        resident.email?.toLowerCase() === currentUser?.email?.toLowerCase()
-    ) ||
-    residents.find((resident) => resident.id === 'morador-1') ||
-    residents[0];
+    matchedResident ||
+    (currentRole === 'morador'
+      ? {
+          id: `morador-${currentUser?.email || 'novo'}`,
+          nome: currentUser?.nome || 'Discente Residente',
+          matricula: currentUser?.matricula || '2026010000',
+          campusId: currentUser?.campus || 'mossoro',
+          campusNome: CAMPUS_NAMES[currentUser?.campus] || 'Campus Mossoró',
+          ala: 'Geral',
+          quarto: 'Quarto Designado',
+          camaId: 'Leito Vinculado',
+          curso: currentUser?.curso || 'Graduação UFERSA',
+          duracaoRegularSemestres: 8,
+          semestreAtual: 1,
+          tempoPermanenciaSemestres: 1,
+          status: 'Ativo',
+          termoAssinado: true,
+          dataPosse: '01/03/2026',
+          email: currentUser?.email || '',
+          telefone: '(84) 99999-0000',
+          componentesMatriculados: 5,
+          reprovacaoFalta: false,
+          reprovacaoMediaQtd: 0,
+          trancamentoRegistrado: false,
+          acumulaAuxilioTransporte: false,
+          statusAcademico: 'Regular',
+          desocupacaoIminente: false,
+          recadastramentoStatus: 'Pendente',
+        }
+      : null);
 
-  // Contadores para alertas do Navbar
-  const imminentVacanciesCount = residents.filter((r) => r.desocupacaoIminente).length;
-  const academicAlertsCount = residents.filter(
-    (r) => r.reprovacaoFalta || r.reprovacaoMediaQtd > 2 || r.componentesMatriculados < 4 || r.acumulaAuxilioTransporte
+  // Alertas gerenciais filtrados estritamente pelo escopo de campus do Gestor
+  const scopedManagerResidents = residents.filter(
+    (r) =>
+      r.status !== 'Desligado' &&
+      (effectiveCampus === 'todos' || r.campusId === effectiveCampus)
+  );
+  const scopedManagerDemands = demands.filter(
+    (d) => effectiveCampus === 'todos' || d.campusId === effectiveCampus
+  );
+
+  const imminentVacanciesCount = isManager
+    ? scopedManagerResidents.filter((r) => r.desocupacaoIminente).length
+    : 0;
+  const academicAlertsCount = isManager
+    ? scopedManagerResidents.filter(
+        (r) =>
+          r.reprovacaoFalta ||
+          r.reprovacaoMediaQtd > 2 ||
+          r.componentesMatriculados < 4 ||
+          r.trancamentoRegistrado ||
+          r.acumulaAuxilioTransporte
+      ).length
+    : 0;
+  const pendingDemandsCount = isManager
+    ? scopedManagerDemands.filter((d) => d.status === 'Pendente').length
+    : 0;
+
+  // Alertas exclusivos e privados do próprio Morador logado
+  const studentOwnDemands =
+    currentRole === 'morador' && currentStudentUser
+      ? demands.filter(
+          (d) =>
+            d.moradorId === currentStudentUser.id ||
+            (d.moradorEmail &&
+              currentStudentUser.email &&
+              d.moradorEmail.toLowerCase() === currentStudentUser.email.toLowerCase())
+        )
+      : [];
+  const studentOpenDemandsCount = studentOwnDemands.filter(
+    (d) => d.status !== 'Resolvido'
   ).length;
-  const pendingDemandsCount = demands.filter((d) => d.status === 'Pendente').length;
 
-  // Handler: Assinar Termo de Compromisso
+  const studentNotifications = [];
+  if (currentRole === 'morador' && currentStudentUser) {
+    if (!currentStudentUser.termoAssinado) {
+      studentNotifications.push({
+        icon: 'termo',
+        severity: 'warning',
+        targetTab: 'student_portal',
+        text: 'Seu Termo de Compromisso aguarda assinatura eletrônica.',
+      });
+    }
+    if (
+      currentStudentUser.recadastramentoStatus === 'Pendente' ||
+      currentStudentUser.recadastramentoStatus === 'Desligamento Pendente'
+    ) {
+      studentNotifications.push({
+        icon: 'recad',
+        severity:
+          currentStudentUser.recadastramentoStatus === 'Desligamento Pendente'
+            ? 'danger'
+            : 'warning',
+        targetTab: 'recadastramento',
+        text: `Seu recadastramento semestral 2026.1 encontra-se "${currentStudentUser.recadastramentoStatus}".`,
+      });
+    }
+    if (
+      currentStudentUser.componentesMatriculados < 4 ||
+      currentStudentUser.reprovacaoFalta ||
+      currentStudentUser.trancamentoRegistrado
+    ) {
+      studentNotifications.push({
+        icon: 'academic',
+        severity: 'danger',
+        targetTab: 'academic',
+        text: 'Há uma pendência na sua comprovação/regularidade acadêmica semestral.',
+      });
+    }
+    if (studentOpenDemandsCount > 0) {
+      studentNotifications.push({
+        icon: 'demand',
+        severity: 'info',
+        targetTab: 'demands',
+        text: `Você possui ${studentOpenDemandsCount} solicitação(ões) de atendimento em andamento.`,
+      });
+    }
+  }
+
+  // =========================================================================
+  // HANDLERS COM TRAVAS DE PERMISSÃO POR PERFIL (RNF01)
+  // =========================================================================
+
+  // Assinar Termo de Compromisso (apenas o próprio morador)
   const handleAssinarTermo = (moradorId) => {
+    if (currentRole !== 'morador') return;
     const nextResidents = residents.map((m) =>
       m.id === moradorId ? { ...m, termoAssinado: true } : m
     );
     setResidents(nextResidents);
 
-    const targetMorador = residents.find((m) => m.id === moradorId);
+    const targetMorador = residents.find((m) => m.id === moradorId) || currentStudentUser;
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
@@ -233,8 +394,94 @@ export default function App() {
     syncToCloud({ residents: nextResidents, logs: nextLogs }, 'Termo Assinado');
   };
 
-  // Handler: Confirmar Tomada de Posse Física
+  // Submeter Comprovante Semestral (pelo próprio morador - RF04)
+  const handleSubmeterComprovante = (moradorId, qtdDisciplinas, nomeArquivo) => {
+    const baseList = matchedResident ? residents : [currentStudentUser, ...residents];
+    const nextResidents = baseList.map((m) => {
+      if (m.id !== moradorId && m.email?.toLowerCase() !== currentStudentUser?.email?.toLowerCase()) {
+        return m;
+      }
+      return {
+        ...m,
+        componentesMatriculados: qtdDisciplinas,
+        comprovanteAnexado: nomeArquivo,
+        statusAcademico: qtdDisciplinas < 4 ? 'Matrícula Insuficiente' : 'Regular',
+      };
+    });
+    setResidents(nextResidents);
+
+    const newLog = {
+      id: `LOG-${Date.now().toString().slice(-4)}`,
+      timestamp: new Date().toLocaleString('pt-BR'),
+      usuario: `${currentStudentUser?.nome || 'Discente'} (Morador)`,
+      tipoAcao: 'Comprovante Acadêmico Enviado',
+      detalhes: `Discente enviou comprovante semestral (${nomeArquivo}) com ${qtdDisciplinas} componentes curriculares.`,
+      campus: currentStudentUser?.campusNome || 'Campus Mossoró',
+    };
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    syncToCloud({ residents: nextResidents, logs: nextLogs }, 'Comprovante Acadêmico');
+  };
+
+  // Submeter Recadastramento Semestral (pelo próprio morador - RF06)
+  const handleSubmeterRecadastramento = (moradorId, dados) => {
+    const baseList = matchedResident ? residents : [currentStudentUser, ...residents];
+    const nextResidents = baseList.map((m) => {
+      if (m.id !== moradorId && m.email?.toLowerCase() !== currentStudentUser?.email?.toLowerCase()) {
+        return m;
+      }
+      return {
+        ...m,
+        telefone: dados.telefone || m.telefone,
+        previsaoConclusao: dados.previsaoConclusao,
+        recadastramentoStatus: 'Em Análise',
+      };
+    });
+    setResidents(nextResidents);
+
+    const newLog = {
+      id: `LOG-${Date.now().toString().slice(-4)}`,
+      timestamp: new Date().toLocaleString('pt-BR'),
+      usuario: `${currentStudentUser?.nome || 'Discente'} (Morador)`,
+      tipoAcao: 'Formulário de Recadastramento Enviado',
+      detalhes: `Discente submeteu pedido de renovação semestral da vaga ${currentStudentUser?.camaId}.`,
+      campus: currentStudentUser?.campusNome || 'Campus Mossoró',
+    };
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    syncToCloud({ residents: nextResidents, logs: nextLogs }, 'Envio de Recadastramento');
+  };
+
+  // Homologar Recadastramento (exclusivo Gestor)
+  const handleApproveRecadastramento = (moradorId) => {
+    if (!isManager) return;
+    const target = residents.find((m) => m.id === moradorId);
+    if (!target) return;
+
+    const nextResidents = residents.map((m) =>
+      m.id === moradorId ? { ...m, recadastramentoStatus: 'Aprovado' } : m
+    );
+    setResidents(nextResidents);
+
+    const newLog = {
+      id: `LOG-${Date.now().toString().slice(-4)}`,
+      timestamp: new Date().toLocaleString('pt-BR'),
+      usuario: `${currentUser?.email || 'gestor'} (Gestão)`,
+      tipoAcao: 'Recadastramento Homologado',
+      detalhes: `Renovação semestral de ${target.nome} (${target.camaId}) homologada pela gestão.`,
+      campus: target.campusNome,
+    };
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    syncToCloud({ residents: nextResidents, logs: nextLogs }, 'Homologação de Recadastramento');
+  };
+
+  // Confirmar Tomada de Posse Física (exclusivo Gestor - RF03)
   const handleConfirmarPosse = (moradorId) => {
+    if (!isManager) return;
+    const targetMorador = residents.find((m) => m.id === moradorId);
+    if (!targetMorador || !targetMorador.termoAssinado) return;
+
     const dataHoje = new Date().toLocaleDateString('pt-BR');
     const nextResidents = residents.map((m) =>
       m.id === moradorId
@@ -243,22 +490,22 @@ export default function App() {
     );
     setResidents(nextResidents);
 
-    const targetMorador = residents.find((m) => m.id === moradorId);
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
       usuario: `${currentUser?.email || 'gestor.coae'} (Equipe Administrativa)`,
       tipoAcao: 'Registro de Posse Física',
-      detalhes: `Confirmada posse física da vaga ${targetMorador?.camaId} pelo discente ${targetMorador?.nome}. Status alterado para Ativo.`,
-      campus: targetMorador?.campusNome || 'Campus Mossoró',
+      detalhes: `Confirmada posse física da vaga ${targetMorador.camaId} pelo discente ${targetMorador.nome}. Status alterado para Ativo.`,
+      campus: targetMorador.campusNome || 'Campus Mossoró',
     };
     const nextLogs = [newLog, ...logs];
     setLogs(nextLogs);
     syncToCloud({ residents: nextResidents, logs: nextLogs }, 'Posse Registrada');
   };
 
-  // Handler: Alocar Suplente ou Convocado em Cama Livre
+  // Alocar Suplente em Cama Livre (exclusivo Gestor - RF02 / RF07)
   const handleConfirmAllocate = (bedId, newStudent) => {
+    if (!isManager) return;
     const nextResidents = [newStudent, ...residents];
     setResidents(nextResidents);
 
@@ -295,8 +542,9 @@ export default function App() {
     );
   };
 
-  // Handler: Desligamento Formal de Morador e Liberação Imediata da Vaga
+  // Desligamento Formal de Morador (exclusivo Gestor - RF07)
   const handleConfirmDesligamento = (moradorId, motivo, justificativa, notificarSuplente) => {
+    if (!isManager) return;
     const targetMorador = residents.find((m) => m.id === moradorId);
     if (!targetMorador) return;
 
@@ -314,7 +562,7 @@ export default function App() {
         ...room,
         camas: room.camas.map((cama) =>
           cama.id === targetMorador.camaId
-            ? { ...cama, status: 'Livre', moradorId: null }
+            ? { ...cama, status: notificarSuplente ? 'Livre' : 'Manutenção', moradorId: null }
             : cama
         ),
       };
@@ -334,18 +582,22 @@ export default function App() {
     syncToCloud({ rooms: nextRooms, residents: nextResidents, logs: nextLogs }, 'Desligamento');
   };
 
-  // Handler: Cadastrar Novo Quarto (RF01 - Gestão de Infraestrutura)
+  // Cadastrar Novo Quarto (exclusivo Gestor - RF01)
   const handleConfirmCreateRoom = (novoQuarto) => {
+    if (!isManager) return;
     const nextRooms = [...rooms, novoQuarto];
     setRooms(nextRooms);
 
-    const campusNome = CAMPI.find((c) => c.id === novoQuarto.campusId)?.nome || novoQuarto.campusId;
+    const campusNome =
+      CAMPUS_NAMES[novoQuarto.campusId] ||
+      CAMPI.find((c) => c.id === novoQuarto.campusId)?.nome ||
+      novoQuarto.campusId;
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
       usuario: `${currentUser?.email || 'gestor.proae'} (Infraestrutura)`,
       tipoAcao: 'Cadastro de Novo Quarto',
-      detalhes: `Quarto ${novoQuarto.numero} (${novoQuarto.ala}, ${novoQuarto.bloco}) cadastrado com ${novoQuarto.capacidade} leitos.`,
+      detalhes: `${novoQuarto.numero} (${novoQuarto.ala}, ${novoQuarto.bloco}) cadastrado com ${novoQuarto.capacidade} leitos.`,
       campus: campusNome,
     };
     const nextLogs = [newLog, ...logs];
@@ -353,7 +605,7 @@ export default function App() {
     syncToCloud({ rooms: nextRooms, logs: nextLogs }, 'Novo Quarto');
   };
 
-  // Handler: Salvar Nova Demanda
+  // Salvar Nova Demanda (Morador para si ou Gestor em vistoria)
   const handleSaveDemand = (novaDemanda) => {
     const nextDemands = [novaDemanda, ...demands];
     setDemands(nextDemands);
@@ -371,11 +623,19 @@ export default function App() {
     syncToCloud({ demands: nextDemands, logs: nextLogs }, 'Nova Demanda');
   };
 
-  // Handler: Atualizar Status de Demanda
+  // Atualizar Status ou Adicionar Mensagem em Demanda
   const handleUpdateDemandStatus = (demandId, newStatus, updatedDemandData) => {
+    // Morador só pode anexar mensagem na própria demanda, nunca alterar o status gerencial
+    if (currentRole === 'morador' && !updatedDemandData) return;
+
     const nextDemands = demands.map((d) => {
       if (d.id !== demandId) return d;
-      if (updatedDemandData) return updatedDemandData;
+      if (updatedDemandData) {
+        return {
+          ...updatedDemandData,
+          status: currentRole === 'morador' ? d.status : newStatus,
+        };
+      }
       return {
         ...d,
         status: newStatus,
@@ -384,43 +644,49 @@ export default function App() {
     });
     setDemands(nextDemands);
 
+    const actionLabel =
+      currentRole === 'morador' ? 'Mensagem em Demanda' : 'Demanda Atualizada';
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
-      usuario: `${currentUser?.email || 'gestor.coae'} (Atendimento)`,
-      tipoAcao: 'Status de Demanda Atualizado',
-      detalhes: `Demanda ${demandId} teve seu status alterado para "${newStatus}".`,
-      campus: 'Campus Mossoró',
+      usuario: `${currentUser?.email || 'usuario'} (${currentRole === 'morador' ? 'Morador' : 'Atendimento'})`,
+      tipoAcao: actionLabel,
+      detalhes: `Demanda ${demandId} atualizada (${newStatus}).`,
+      campus: currentStudentUser?.campusNome || 'Campus Mossoró',
     };
     const nextLogs = [newLog, ...logs];
     setLogs(nextLogs);
-    syncToCloud({ demands: nextDemands, logs: nextLogs }, 'Demanda Atualizada');
+    syncToCloud({ demands: nextDemands, logs: nextLogs }, actionLabel);
   };
 
-  // Handler: Processar Inadimplência do Recadastramento
-  const handleApplyInadimplencia = () => {
-    const nextResidents = residents.map((r) =>
-      r.recadastramentoStatus === 'Pendente'
-        ? { ...r, recadastramentoStatus: 'Desligamento Pendente' }
-        : r
-    );
+  // Processar Inadimplência do Recadastramento (exclusivo Gestor - RN06)
+  const handleApplyInadimplencia = (campusScope = effectiveCampus) => {
+    if (!isManager) return;
+    const nextResidents = residents.map((r) => {
+      const inScope = campusScope === 'todos' || r.campusId === campusScope;
+      if (inScope && r.status !== 'Desligado' && r.recadastramentoStatus === 'Pendente') {
+        return { ...r, recadastramentoStatus: 'Desligamento Pendente' };
+      }
+      return r;
+    });
     setResidents(nextResidents);
 
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
-      usuario: `${currentUser?.email || 'sistema.regras'} (PROAE)`,
+      usuario: `${currentUser?.email || 'gestor'} (Gestão)`,
       tipoAcao: 'Inadimplência de Recadastramento',
-      detalhes: 'Discentes inadimplentes com o prazo de recadastramento alterados para "Desligamento Pendente".',
-      campus: 'Todos os Campi',
+      detalhes: 'Discentes inadimplentes com o prazo de recadastramento alterados para "Desligamento Pendente" (RN06).',
+      campus: CAMPUS_NAMES[campusScope] || 'Todos os Campi',
     };
     const nextLogs = [newLog, ...logs];
     setLogs(nextLogs);
-    syncToCloud({ residents: nextResidents, logs: nextLogs }, 'Recadastramento');
+    syncToCloud({ residents: nextResidents, logs: nextLogs }, 'Inadimplência Recadastramento');
   };
 
-  // Handler: Alternar registro manual de Auxílio Transporte (Incompatibilidade)
+  // Alternar Auxílio Transporte (exclusivo Gestor - RN05)
   const handleToggleAuxilioTransporte = (moradorId) => {
+    if (!isManager) return;
     const target = residents.find((m) => m.id === moradorId);
     if (!target) return;
     const novoValor = !target.acumulaAuxilioTransporte;
@@ -438,7 +704,7 @@ export default function App() {
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
-      usuario: `${currentUser?.email || 'gestor.coae'} (Registro Manual de Benefício)`,
+      usuario: `${currentUser?.email || 'gestor.coae'} (Gestão)`,
       tipoAcao: 'Atualização de Auxílio Transporte',
       detalhes: `Registro de Auxílio Transporte alterado para ${novoValor ? 'Acúmulo Identificado' : 'Regular'} para ${target.nome}.`,
       campus: target.campusNome || 'Campus Mossoró',
@@ -448,8 +714,50 @@ export default function App() {
     syncToCloud({ residents: nextResidents, logs: nextLogs }, 'Auxílio Transporte');
   };
 
-  // Handler: Cadastrar Novo Membro (Exclusivo PROAE)
+  // Registrar Avaliação Acadêmica Completa pelo Gestor (RF04, RN01, RN02, RN03, RN05)
+  const handleUpdateAcademicRecord = (moradorId, updates) => {
+    if (!isManager) return;
+    const target = residents.find((m) => m.id === moradorId);
+    if (!target) return;
+
+    const diag =
+      updates.reprovacaoFalta || updates.reprovacaoMediaQtd > 2 || updates.trancamentoRegistrado
+        ? 'Sinalizado para Desligamento'
+        : updates.componentesMatriculados < 4
+        ? 'Matrícula Insuficiente'
+        : updates.acumulaAuxilioTransporte
+        ? 'Conflito de Auxílio Transporte'
+        : 'Regular';
+
+    const nextResidents = residents.map((m) => {
+      if (m.id !== moradorId) return m;
+      return {
+        ...m,
+        ...updates,
+        statusAcademico: diag,
+        recadastramentoStatus: updates.trancamentoRegistrado
+          ? 'Desligamento Pendente'
+          : m.recadastramentoStatus,
+      };
+    });
+    setResidents(nextResidents);
+
+    const newLog = {
+      id: `LOG-${Date.now().toString().slice(-4)}`,
+      timestamp: new Date().toLocaleString('pt-BR'),
+      usuario: `${currentUser?.email || 'gestor'} (Auditoria Acadêmica)`,
+      tipoAcao: 'Avaliação Acadêmica Registrada',
+      detalhes: `Atualizado histórico de ${target.nome}: ${updates.componentesMatriculados} disc., faltas: ${updates.reprovacaoFalta ? 'Sim' : 'Não'}, trancamento: ${updates.trancamentoRegistrado ? 'Sim' : 'Não'}.`,
+      campus: target.campusNome || 'Campus Mossoró',
+    };
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    syncToCloud({ residents: nextResidents, logs: nextLogs }, 'Avaliação Acadêmica');
+  };
+
+  // Cadastrar Novo Membro (Exclusivo PROAE)
   const handleMemberCreated = (newMember) => {
+    if (currentRole !== 'gestor_proae') return;
     let nextSuplentes = suplentes;
     if (newMember.role === 'morador') {
       const newSuplente = {
@@ -457,6 +765,7 @@ export default function App() {
         matricula: newMember.matricula || `2026${Date.now().toString().slice(-6)}`,
         nome: newMember.nome,
         curso: newMember.curso || 'Curso de Graduação',
+        alaRecomendada: 'Mista',
         classificacaoEdital: `${suplentes.length + 1}º Suplente Cadastrado`,
         contato: '(84) 99999-0000',
         email: newMember.email,
@@ -472,7 +781,7 @@ export default function App() {
       timestamp: new Date().toLocaleString('pt-BR'),
       usuario: `${currentUser?.nome || 'Gestão PROAE'} (PROAE Central)`,
       tipoAcao: 'Cadastro de Novo Membro (Cognito)',
-      detalhes: `Novo usuário ${newMember.nome} (${newMember.role.toUpperCase()}) criado no AWS Cognito e cadastrado para o ${newMember.campusNome}.`,
+      detalhes: `Novo usuário ${newMember.nome} (${newMember.role.toUpperCase()}) criado no AWS Cognito para ${newMember.campusNome}.`,
       campus: newMember.campusNome,
     };
     const nextLogs = [newLog, ...logs];
@@ -480,40 +789,46 @@ export default function App() {
     syncToCloud({ suplentes: nextSuplentes, logs: nextLogs }, 'Novo Membro');
   };
 
-  // Modais Openers
-  const handleOpenAllocate = (cama, room) => {
+  // Modais Openers com travas de segurança por perfil
+  const handleOpenAllocate = (cama, room, suplenteId = '') => {
+    if (!isManager) return;
     setTargetBedForAllocate(cama);
     setTargetRoomForAllocate(room);
+    setInitialSuplenteForAllocate(suplenteId);
     setAllocateModalOpen(true);
   };
 
   const handleOpenTermo = (morador) => {
-    setSelectedResidentForTermo(morador);
+    if (currentRole === 'morador') {
+      // Morador só visualiza/assina o próprio termo
+      setSelectedResidentForTermo(currentStudentUser);
+    } else {
+      setSelectedResidentForTermo(morador);
+    }
     setTermoModalOpen(true);
   };
 
   const handleOpenDesligamento = (morador) => {
+    if (!isManager) return;
     setSelectedResidentForDesligamento(morador);
     setDesligamentoModalOpen(true);
   };
 
-  // Se não estiver autenticado, exibe a tela de login
   if (!isAuthenticated) {
     return <LoginView onLoginSuccess={handleLoginSuccess} />;
   }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans text-slate-900">
-      
-      {/* Top Navbar */}
       <Navbar
         currentRole={currentRole}
-        selectedCampus={selectedCampus}
+        selectedCampus={effectiveCampus}
         setSelectedCampus={setSelectedCampus}
         campi={CAMPI}
         imminentVacanciesCount={imminentVacanciesCount}
         academicAlertsCount={academicAlertsCount}
         pendingDemandsCount={pendingDemandsCount}
+        studentNotifications={studentNotifications}
         onNavigate={navigateToTab}
         mobileMenuOpen={mobileMenuOpen}
         setMobileMenuOpen={setMobileMenuOpen}
@@ -523,38 +838,36 @@ export default function App() {
         onOpenProfile={() => setProfileModalOpen(true)}
       />
 
-      {/* Main Body */}
       <div className="flex-1 flex max-w-7xl w-full mx-auto">
-        
-        {/* Sidebar Navigation */}
         <Sidebar
-          activeTab={activeTab}
+          activeTab={effectiveActiveTab}
           setActiveTab={navigateToTab}
           currentRole={currentRole}
+          currentStudentUser={currentStudentUser}
           imminentVacanciesCount={imminentVacanciesCount}
           academicAlertsCount={academicAlertsCount}
           pendingDemandsCount={pendingDemandsCount}
+          studentOpenDemandsCount={studentOpenDemandsCount}
           mobileOpen={mobileMenuOpen}
           setMobileOpen={setMobileMenuOpen}
         />
 
-        {/* Content Area */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto max-w-full">
-          {activeTab === 'dashboard' && (
+          {effectiveActiveTab === 'dashboard' && isManager && (
             <DashboardView
               rooms={rooms}
-              residents={residents}
+              residents={residents.filter((r) => r.status !== 'Desligado')}
               demands={demands}
-              selectedCampus={selectedCampus}
+              selectedCampus={effectiveCampus}
               onNavigate={navigateToTab}
             />
           )}
 
-          {activeTab === 'infrastructure' && (
+          {effectiveActiveTab === 'infrastructure' && isManager && (
             <InfrastructureView
               rooms={rooms}
               residents={residents}
-              selectedCampus={selectedCampus}
+              selectedCampus={effectiveCampus}
               onOpenAllocate={handleOpenAllocate}
               onOpenTermo={handleOpenTermo}
               onOpenDesligamento={handleOpenDesligamento}
@@ -562,12 +875,12 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'allocations' && (
+          {effectiveActiveTab === 'allocations' && isManager && (
             <AllocationsView
               residents={residents}
               suplentes={suplentes}
               rooms={rooms}
-              selectedCampus={selectedCampus}
+              selectedCampus={effectiveCampus}
               onOpenAllocate={handleOpenAllocate}
               onOpenTermo={handleOpenTermo}
               onConfirmarPosse={handleConfirmarPosse}
@@ -575,51 +888,63 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'academic' && (
+          {effectiveActiveTab === 'academic' && (
             <AcademicComplianceView
               residents={residents}
-              selectedCampus={selectedCampus}
+              selectedCampus={effectiveCampus}
+              currentRole={currentRole}
+              currentStudentUser={currentStudentUser}
               onOpenDesligamento={handleOpenDesligamento}
               onOpenTermo={handleOpenTermo}
               onToggleAuxilioTransporte={handleToggleAuxilioTransporte}
+              onUpdateAcademicRecord={handleUpdateAcademicRecord}
+              onSubmeterComprovante={handleSubmeterComprovante}
             />
           )}
 
-          {activeTab === 'recadastramento' && (
+          {effectiveActiveTab === 'recadastramento' && (
             <RecadastramentoView
               campaigns={campaigns}
               residents={residents}
+              selectedCampus={effectiveCampus}
+              currentStudentUser={currentStudentUser}
               onApplyInadimplencia={handleApplyInadimplencia}
+              onApproveRecadastramento={handleApproveRecadastramento}
+              onSubmeterRecadastramento={handleSubmeterRecadastramento}
               onOpenDesligamento={handleOpenDesligamento}
               currentRole={currentRole}
             />
           )}
 
-          {activeTab === 'demands' && (
+          {effectiveActiveTab === 'demands' && (
             <DemandsView
               demands={demands}
+              selectedCampus={effectiveCampus}
+              currentStudentUser={currentStudentUser}
+              currentUser={currentUser}
               onOpenNewDemand={() => setNewDemandModalOpen(true)}
               onUpdateDemandStatus={handleUpdateDemandStatus}
               currentRole={currentRole}
             />
           )}
 
-          {activeTab === 'student_portal' && (
+          {effectiveActiveTab === 'student_portal' && currentRole === 'morador' && (
             <StudentPortalView
               currentUser={currentStudentUser}
               demands={demands}
               onOpenTermo={handleOpenTermo}
               onOpenNewDemand={() => setNewDemandModalOpen(true)}
+              onSubmeterComprovante={handleSubmeterComprovante}
+              onSubmeterRecadastramento={handleSubmeterRecadastramento}
             />
           )}
 
-          {activeTab === 'chat' && <ChatView />}
+          {effectiveActiveTab === 'chat' && <ChatView />}
 
-          {activeTab === 'audit_logs' && (
+          {effectiveActiveTab === 'audit_logs' && currentRole === 'gestor_proae' && (
             <AuditLogsView logs={logs} />
           )}
         </main>
-
       </div>
 
       {/* Modais Interativos */}
@@ -637,6 +962,7 @@ export default function App() {
         onClose={() => setAllocateModalOpen(false)}
         targetBed={targetBedForAllocate}
         targetRoom={targetRoomForAllocate}
+        initialSuplenteId={initialSuplenteForAllocate}
         suplentes={suplentes}
         residents={residents}
         onConfirmAllocate={handleConfirmAllocate}
@@ -646,6 +972,7 @@ export default function App() {
         isOpen={desligamentoModalOpen}
         onClose={() => setDesligamentoModalOpen(false)}
         morador={selectedResidentForDesligamento}
+        currentRole={currentRole}
         onConfirmDesligamento={handleConfirmDesligamento}
       />
 
@@ -653,6 +980,8 @@ export default function App() {
         isOpen={newDemandModalOpen}
         onClose={() => setNewDemandModalOpen(false)}
         currentUser={currentStudentUser}
+        residents={residents}
+        selectedCampus={effectiveCampus}
         currentRole={currentRole}
         onSaveDemand={handleSaveDemand}
       />
@@ -661,6 +990,8 @@ export default function App() {
         isOpen={newRoomModalOpen}
         onClose={() => setNewRoomModalOpen(false)}
         campi={CAMPI}
+        currentRole={currentRole}
+        selectedCampus={effectiveCampus}
         onConfirmCreateRoom={handleConfirmCreateRoom}
       />
 
@@ -681,7 +1012,6 @@ export default function App() {
           {syncBadge}
         </div>
       )}
-
     </div>
   );
 }

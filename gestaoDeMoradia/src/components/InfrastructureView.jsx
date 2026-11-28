@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { CAMPUS_NAMES } from '../data/mockData';
 import {
   Bed,
   Filter,
@@ -150,7 +151,7 @@ export default function InfrastructureView({
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">{room.numero}</h3>
                   <p className="text-xs text-slate-500">
-                    {room.bloco} • {room.campusId === 'mossoro' ? 'Campus Mossoró' : room.campusId}
+                    {room.bloco} • {CAMPUS_NAMES[room.campusId] || room.campusId}
                   </p>
                 </div>
               </div>

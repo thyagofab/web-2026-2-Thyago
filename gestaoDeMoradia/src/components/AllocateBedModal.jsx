@@ -1,14 +1,29 @@
 import { useState } from 'react';
 import { X, UserPlus, Bed, Check, AlertCircle } from 'lucide-react';
+import { CAMPUS_NAMES } from '../data/mockData';
 
 const MATRICULA_REGEX = /^\d{10}$/;
 const EMAIL_INSTITUCIONAL_REGEX = /^[^\s@]+@alunos\.ufersa\.edu\.br$/i;
+
+function createResidentId(matricula) {
+  return `morador-${matricula}-${String(performance.now()).replace(/\D/g, '').slice(-5)}`;
+}
+
+function isAlaCompativel(alaQuarto = '', alaSuplente = '') {
+  const q = alaQuarto.toLowerCase();
+  const s = alaSuplente.toLowerCase();
+  if (!s || q.includes('mista')) return true;
+  if (s.includes('fem')) return q.includes('fem');
+  if (s.includes('masc')) return q.includes('masc');
+  return true;
+}
 
 export default function AllocateBedModal({
   isOpen,
   onClose,
   targetBed,
   targetRoom,
+  initialSuplenteId = '',
   suplentes,
   residents,
   onConfirmAllocate,
@@ -26,6 +41,13 @@ export default function AllocateBedModal({
   const [formError, setFormError] = useState('');
 
   if (!isOpen || !targetBed || !targetRoom) return null;
+
+  const compatibleSuplentes = suplentes.filter(
+    (s) =>
+      s.campusId === targetRoom.campusId &&
+      isAlaCompativel(targetRoom.ala, s.alaRecomendada)
+  );
+  const effectiveSelectedId = selectedSuplenteId || initialSuplenteId;
 
   const validateCustomStudent = () => {
     const newErrors = {};
@@ -69,12 +91,12 @@ export default function AllocateBedModal({
       }
       setErrors({});
       studentData = {
-        id: `morador-${Date.now()}`,
+        id: createResidentId(novoDiscente.matricula),
         nome: novoDiscente.nome,
         matricula: novoDiscente.matricula,
         curso: novoDiscente.curso,
         campusId: targetRoom.campusId,
-        campusNome: targetRoom.campusId === 'mossoro' ? 'Campus Mossoró' : targetRoom.campusId,
+        campusNome: CAMPUS_NAMES[targetRoom.campusId] || targetRoom.campusId,
         ala: targetRoom.ala,
         quarto: targetRoom.numero,
         camaId: targetBed.id,
@@ -97,19 +119,19 @@ export default function AllocateBedModal({
         recadastramentoStatus: 'Pendente',
       };
     } else {
-      const suplente = suplentes.find((s) => s.id === selectedSuplenteId);
+      const suplente = compatibleSuplentes.find((s) => s.id === effectiveSelectedId);
       if (!suplente) {
-        setFormError('Selecione um discente suplente da lista de espera para continuar.');
+        setFormError('Selecione um discente suplente compatível com este campus e ala.');
         return;
       }
       setFormError('');
       studentData = {
-        id: `morador-${Date.now()}`,
+        id: createResidentId(suplente.matricula),
         nome: suplente.nome,
         matricula: suplente.matricula,
         curso: suplente.curso,
         campusId: targetRoom.campusId,
-        campusNome: targetRoom.campusId === 'mossoro' ? 'Campus Mossoró' : targetRoom.campusId,
+        campusNome: CAMPUS_NAMES[targetRoom.campusId] || targetRoom.campusId,
         ala: targetRoom.ala,
         quarto: targetRoom.numero,
         camaId: targetBed.id,
@@ -217,37 +239,43 @@ export default function AllocateBedModal({
                 Selecione o Discente Suplente Classificado:
               </label>
               <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
-                {suplentes.map((sup) => (
-                  <label
-                    key={sup.id}
-                    className={`block p-3 rounded-xl border cursor-pointer transition ${
-                      selectedSuplenteId === sup.id
-                        ? 'border-ufersa-green-600 bg-ufersa-green-50/70 ring-1 ring-ufersa-green-600'
-                        : 'border-slate-200 hover:border-slate-300 bg-white'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="radio"
-                          name="suplente"
-                          checked={selectedSuplenteId === sup.id}
-                          onChange={() => setSelectedSuplenteId(sup.id)}
-                          className="text-ufersa-green-600 focus:ring-ufersa-green-500"
-                        />
-                        <div>
-                          <p className="font-bold text-slate-900">{sup.nome}</p>
-                          <p className="text-xs text-slate-500">
-                            Matrícula: <span className="font-mono">{sup.matricula}</span> • {sup.curso}
-                          </p>
+                {compatibleSuplentes.length === 0 ? (
+                  <p className="text-xs text-slate-500 italic p-3 bg-slate-50 rounded-xl border border-slate-200">
+                    Não há suplentes na fila para {CAMPUS_NAMES[targetRoom.campusId] || targetRoom.campusId} ({targetRoom.ala}). Utilize a aba &quot;Outro Convocado do SISU&quot;.
+                  </p>
+                ) : (
+                  compatibleSuplentes.map((sup) => (
+                    <label
+                      key={sup.id || sup.matricula}
+                      className={`block p-3 rounded-xl border cursor-pointer transition ${
+                        effectiveSelectedId === sup.id
+                          ? 'border-ufersa-green-600 bg-ufersa-green-50/70 ring-1 ring-ufersa-green-600'
+                          : 'border-slate-200 hover:border-slate-300 bg-white'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="suplente"
+                            checked={effectiveSelectedId === sup.id}
+                            onChange={() => setSelectedSuplenteId(sup.id)}
+                            className="text-ufersa-green-600 focus:ring-ufersa-green-500"
+                          />
+                          <div>
+                            <p className="font-bold text-slate-900">{sup.nome}</p>
+                            <p className="text-xs text-slate-500">
+                              Matrícula: <span className="font-mono">{sup.matricula}</span> • {sup.curso}
+                            </p>
+                          </div>
                         </div>
+                        <span className="text-xs font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-900">
+                          {sup.classificacaoEdital}
+                        </span>
                       </div>
-                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-900">
-                        {sup.classificacaoEdital}
-                      </span>
-                    </div>
-                  </label>
-                ))}
+                    </label>
+                  ))
+                )}
               </div>
             </div>
           ) : (

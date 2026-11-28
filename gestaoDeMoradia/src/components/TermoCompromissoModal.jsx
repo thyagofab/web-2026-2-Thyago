@@ -193,14 +193,16 @@ export default function TermoCompromissoModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-1.5"
+              onClick={() => window.print()}
+              className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-slate-500" />
               Baixar Minuta PDF
             </button>
             <button
               type="button"
-              className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-1.5"
+              onClick={() => window.print()}
+              className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-1.5 cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5 text-slate-500" />
               Imprimir
@@ -210,19 +212,19 @@ export default function TermoCompromissoModal({
           <div className="flex items-center gap-2">
             <button
               onClick={onClose}
-              className="px-4 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              className="px-4 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
             >
               Fechar
             </button>
 
-            {/* Aluno assina eletronicamente */}
-            {!morador.termoAssinado && (
+            {/* Apenas o próprio morador assina eletronicamente */}
+            {currentRole === 'morador' && !morador.termoAssinado && (
               <button
                 onClick={handleAssinar}
                 disabled={!concordou}
                 className={`px-4 py-2 rounded-xl text-xs font-bold text-white shadow-sm flex items-center gap-1.5 transition ${
                   concordou
-                    ? 'bg-ufersa-green-700 hover:bg-ufersa-green-800'
+                    ? 'bg-ufersa-green-700 hover:bg-ufersa-green-800 cursor-pointer'
                     : 'bg-slate-400 cursor-not-allowed'
                 }`}
               >

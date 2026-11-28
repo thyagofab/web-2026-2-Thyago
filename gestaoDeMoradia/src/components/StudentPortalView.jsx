@@ -24,6 +24,8 @@ export default function StudentPortalView({
   demands,
   onOpenTermo,
   onOpenNewDemand,
+  onSubmeterComprovante,
+  onSubmeterRecadastramento,
 }) {
   const [comprovanteEnviado, setComprovanteEnviado] = useState(false);
   const [componentesInput, setComponentesInput] = useState(currentUser?.componentesMatriculados || 5);
@@ -36,10 +38,15 @@ export default function StudentPortalView({
   const [previsaoConclusao, setPrevisaoConclusao] = useState('2026.2 (Semestre 8)');
   const [erroRecadastramento, setErroRecadastramento] = useState('');
 
-  // Demandas abertas pelo morador
-  const minhasDemandas = demands.filter(
-    (d) => d.moradorId === (currentUser?.id || 'morador-1')
-  );
+  // Demandas abertas exclusivamente pelo morador logado
+  const minhasDemandas = demands.filter((d) => {
+    const sameId = currentUser?.id && d.moradorId === currentUser.id;
+    const sameEmail =
+      d.moradorEmail &&
+      currentUser?.email &&
+      d.moradorEmail.toLowerCase() === currentUser.email.toLowerCase();
+    return sameId || sameEmail;
+  });
 
   const handleArquivoChange = (e) => {
     const file = e.target.files?.[0];
@@ -70,6 +77,11 @@ export default function StudentPortalView({
       return;
     }
     setErroComprovante('');
+    onSubmeterComprovante?.(
+      currentUser?.id,
+      Number(componentesInput),
+      arquivoComprovante.name
+    );
     setComprovanteEnviado(true);
     setArquivoComprovante(null);
     setTimeout(() => setComprovanteEnviado(false), 4000);
@@ -80,7 +92,13 @@ export default function StudentPortalView({
 
     if (currentUser?.trancamentoRegistrado) {
       setErroRecadastramento(
-        'Seu recadastramento está bloqueado devido a registro de trancamento de matrícula no semestre.'
+        'RN03: Seu recadastramento está bloqueado devido a registro de trancamento de matrícula no semestre.'
+      );
+      return;
+    }
+    if ((currentUser?.componentesMatriculados ?? 4) < 4) {
+      setErroRecadastramento(
+        'RN01: É necessário comprovar matrícula em no mínimo 4 disciplinas antes de solicitar o recadastramento.'
       );
       return;
     }
@@ -99,6 +117,10 @@ export default function StudentPortalView({
     }
 
     setErroRecadastramento('');
+    onSubmeterRecadastramento?.(currentUser?.id, {
+      telefone: telefoneContato,
+      previsaoConclusao: previsaoConclusao.trim(),
+    });
     setRecadastramentoEnviado(true);
     setTimeout(() => setRecadastramentoEnviado(false), 4000);
   };

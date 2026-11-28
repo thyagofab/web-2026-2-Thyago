@@ -163,9 +163,17 @@ export const handler = async (event) => {
 
   try {
     // =================================================================
-    // ROTA /state : Persistência completa dos dados do SGM no DynamoDB
+    // ROTA /state : Persistência com isolamento de sigilo por perfil (RNF01)
     // =================================================================
     if (rawPath.endsWith("/state")) {
+      const groupsUpper = (Array.isArray(userInfo.groups) ? userInfo.groups : [userInfo.groups])
+        .filter(Boolean)
+        .map((g) => String(g).toUpperCase());
+      const isProae = groupsUpper.includes("PROAE") || groupsUpper.includes("ADMIN");
+      const isCoae = groupsUpper.includes("COAE");
+      const isManager = isProae || isCoae;
+      const callerEmail = (userInfo.email || "").toLowerCase();
+
       if (method === "GET") {
         const res = await docClient.send(
           new GetCommand({
@@ -173,11 +181,41 @@ export const handler = async (event) => {
             Key: { userId: "sgm_app_state" },
           })
         );
+        const fullState = res.Item?.state || null;
+
+        // Se for MORADOR, filtra estritamente apenas os próprios dados (confidencialidade RNF01)
+        if (fullState && !isManager) {
+          const myResident = Array.isArray(fullState.residents)
+            ? fullState.residents.find((r) => r.email?.toLowerCase() === callerEmail)
+            : null;
+          const myDemands = Array.isArray(fullState.demands)
+            ? fullState.demands.filter(
+                (d) =>
+                  d.moradorEmail?.toLowerCase() === callerEmail ||
+                  (myResident && d.moradorId === myResident.id)
+              )
+            : [];
+          return {
+            statusCode: 200,
+            headers: CORS_HEADERS,
+            body: JSON.stringify({
+              state: {
+                residents: myResident ? [myResident] : [],
+                demands: myDemands,
+              },
+              scope: "morador_restrito",
+              updatedAt: res.Item?.updatedAt || null,
+              table: TABLE_NAME,
+            }),
+          };
+        }
+
         return {
           statusCode: 200,
           headers: CORS_HEADERS,
           body: JSON.stringify({
-            state: res.Item?.state || null,
+            state: fullState,
+            scope: isProae ? "proae_central" : "coae_campus",
             updatedAt: res.Item?.updatedAt || null,
             updatedBy: res.Item?.updatedBy || null,
             table: TABLE_NAME,
@@ -187,10 +225,102 @@ export const handler = async (event) => {
 
       if (method === "PUT" || method === "POST") {
         const now = new Date().toISOString();
+        const incomingState = body.state || body;
+        const actionType = String(body.actionType || "Atualização de Dados SGM");
+
+        // Bloqueia ações exclusivas de gestão caso o usuário autenticado seja MORADOR
+        const forbiddenForStudent = [
+          "Desligamento",
+          "Novo Quarto",
+          "Alocação de Vaga",
+          "Posse Registrada",
+          "Inadimplência Recadastramento",
+          "Homologação de Recadastramento",
+          "Auxílio Transporte",
+          "Avaliação Acadêmica",
+          "Novo Membro",
+        ];
+        if (!isManager && forbiddenForStudent.includes(actionType)) {
+          return {
+            statusCode: 403,
+            headers: CORS_HEADERS,
+            body: JSON.stringify({
+              error: "Acesso negado: ação administrativa restrita à equipe gestora PROAE/COAE.",
+            }),
+          };
+        }
+
+        let stateToSave = incomingState;
+
+        // Se for MORADOR, mescla de forma segura apenas o próprio registro e próprias demandas
+        if (!isManager) {
+          const existingRes = await docClient.send(
+            new GetCommand({ TableName: TABLE_NAME, Key: { userId: "sgm_app_state" } })
+          );
+          const existingState = existingRes.Item?.state;
+          if (existingState) {
+            const incomingMe = Array.isArray(incomingState.residents)
+              ? incomingState.residents.find((r) => r.email?.toLowerCase() === callerEmail)
+              : null;
+
+            const mergedResidents = Array.isArray(existingState.residents)
+              ? existingState.residents.map((r) => {
+                  if (r.email?.toLowerCase() !== callerEmail || !incomingMe) return r;
+                  return {
+                    ...r,
+                    termoAssinado: Boolean(incomingMe.termoAssinado),
+                    componentesMatriculados:
+                      incomingMe.componentesMatriculados ?? r.componentesMatriculados,
+                    comprovanteAnexado: incomingMe.comprovanteAnexado ?? r.comprovanteAnexado,
+                    telefone: incomingMe.telefone ?? r.telefone,
+                    previsaoConclusao: incomingMe.previsaoConclusao ?? r.previsaoConclusao,
+                    recadastramentoStatus:
+                      incomingMe.recadastramentoStatus === "Em Análise"
+                        ? "Em Análise"
+                        : r.recadastramentoStatus,
+                  };
+                })
+              : [];
+
+            const myTargetId = mergedResidents.find(
+              (r) => r.email?.toLowerCase() === callerEmail
+            )?.id;
+
+            const otherDemands = Array.isArray(existingState.demands)
+              ? existingState.demands.filter(
+                  (d) =>
+                    d.moradorEmail?.toLowerCase() !== callerEmail &&
+                    (!myTargetId || d.moradorId !== myTargetId)
+                )
+              : [];
+            const myIncomingDemands = Array.isArray(incomingState.demands)
+              ? incomingState.demands.filter(
+                  (d) =>
+                    d.moradorEmail?.toLowerCase() === callerEmail ||
+                    (myTargetId && d.moradorId === myTargetId)
+                )
+              : [];
+
+            const latestIncomingLog = Array.isArray(incomingState.logs)
+              ? incomingState.logs[0]
+              : null;
+            const mergedLogs = latestIncomingLog
+              ? [latestIncomingLog, ...(existingState.logs || []).filter((l) => l.id !== latestIncomingLog.id)]
+              : existingState.logs || [];
+
+            stateToSave = {
+              ...existingState,
+              residents: mergedResidents,
+              demands: [...myIncomingDemands, ...otherDemands],
+              logs: mergedLogs,
+            };
+          }
+        }
+
         const item = {
           userId: "sgm_app_state",
-          state: body.state || body,
-          lastAction: body.actionType || "Atualização de Dados SGM",
+          state: stateToSave,
+          lastAction: actionType,
           updatedBy: userInfo.email || userId,
           updatedAt: now,
         };
@@ -214,9 +344,21 @@ export const handler = async (event) => {
     }
 
     // =================================================================
-    // ROTA /members : Criação real de membros no AWS Cognito + DynamoDB
+    // ROTA /members : Criação real de membros no Cognito (Exclusivo PROAE)
     // =================================================================
     if (rawPath.endsWith("/members") && method === "POST") {
+      const callerGroups = (Array.isArray(userInfo.groups) ? userInfo.groups : [userInfo.groups])
+        .filter(Boolean)
+        .map((g) => String(g).toUpperCase());
+      if (!userInfo.verified || !callerGroups.includes("PROAE")) {
+        return {
+          statusCode: 403,
+          headers: CORS_HEADERS,
+          body: JSON.stringify({
+            error: "Acesso restrito: apenas gestores autenticados no grupo PROAE podem cadastrar membros.",
+          }),
+        };
+      }
       const email = String(body.email || "").trim().toLowerCase();
       const nome = String(body.nome || "").trim();
       const role = String(body.role || "morador").trim().toLowerCase();

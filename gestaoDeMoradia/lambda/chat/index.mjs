@@ -57,11 +57,17 @@ function getUserIdentity(event) {
   return { userKey, email, sub, name, groups };
 }
 
-async function loadUserContextAndMemory(userKey, email) {
+async function loadUserContextAndMemory(userKey, email, groups = "") {
   const memoryKey = `chat_memory#${userKey}`;
   let history = [];
   let profile = null;
   let sgmSummary = "";
+
+  const groupsUpper = String(groups || "").toUpperCase();
+  const isManager =
+    groupsUpper.includes("PROAE") ||
+    groupsUpper.includes("COAE") ||
+    groupsUpper.includes("ADMIN");
 
   try {
     const [memRes, profRes, stateRes] = await Promise.all([
@@ -80,25 +86,47 @@ async function loadUserContextAndMemory(userKey, email) {
     }
     if (stateRes?.Item?.state) {
       const st = stateRes.Item.state;
-      const roomsCount = Array.isArray(st.rooms) ? st.rooms.length : 0;
-      const resCount = Array.isArray(st.residents) ? st.residents.length : 0;
-      const openDemands = Array.isArray(st.demands)
-        ? st.demands.filter((d) => d.status !== "Resolvido").length
-        : 0;
-      const myResident = Array.isArray(st.residents) && email
-        ? st.residents.find((r) => r.email?.toLowerCase() === email.toLowerCase())
-        : null;
-
-      sgmSummary = `Resumo atual do SGM UFERSA: ${roomsCount} quartos cadastrados, ${resCount} moradores registrados, ${openDemands} demandas em aberto.`;
-      if (myResident) {
-        sgmSummary += ` Dados da vaga do morador logado: ${myResident.nome}, Matrícula ${myResident.matricula}, Curso ${myResident.curso}, ${myResident.quarto} (${myResident.camaId}) no ${myResident.campusNome}, Status ${myResident.status}, Termo assinado: ${myResident.termoAssinado ? "Sim" : "Não"}, Recadastramento: ${myResident.recadastramentoStatus}.`;
+      if (isManager) {
+        const roomsCount = Array.isArray(st.rooms) ? st.rooms.length : 0;
+        const activeRes = Array.isArray(st.residents)
+          ? st.residents.filter((r) => r.status !== "Desligado")
+          : [];
+        const openDemands = Array.isArray(st.demands)
+          ? st.demands.filter((d) => d.status !== "Resolvido")
+          : [];
+        const alertsCount = activeRes.filter(
+          (r) =>
+            r.reprovacaoFalta ||
+            r.reprovacaoMediaQtd > 2 ||
+            r.componentesMatriculados < 4 ||
+            r.trancamentoRegistrado ||
+            r.acumulaAuxilioTransporte
+        ).length;
+        sgmSummary = `Visão Gerencial SGM UFERSA: ${roomsCount} quartos cadastrados, ${activeRes.length} moradores ativos/aguardando posse, ${alertsCount} moradores com alerta acadêmico/benefício e ${openDemands.length} demandas em aberto.`;
+      } else {
+        // SIGILO ESTRITO PARA MORADOR: injeta exclusivamente os dados do próprio morador autenticado
+        const myResident =
+          Array.isArray(st.residents) && email
+            ? st.residents.find((r) => r.email?.toLowerCase() === email.toLowerCase())
+            : null;
+        const myDemands =
+          Array.isArray(st.demands) && email
+            ? st.demands.filter(
+                (d) =>
+                  d.moradorEmail?.toLowerCase() === email.toLowerCase() ||
+                  (myResident && d.moradorId === myResident.id)
+              )
+            : [];
+        if (myResident) {
+          sgmSummary = `Dados exclusivos da vaga do próprio morador autenticado: Nome ${myResident.nome}, Matrícula ${myResident.matricula}, Curso ${myResident.curso}, Vaga ${myResident.quarto} (${myResident.camaId}) no ${myResident.campusNome}, Status ${myResident.status}, Termo assinado: ${myResident.termoAssinado ? "Sim" : "Pendente"}, Disciplinas matriculadas: ${myResident.componentesMatriculados}, Situação acadêmica própria: ${myResident.statusAcademico}, Recadastramento 2026.1: ${myResident.recadastramentoStatus}, Minhas demandas abertas: ${myDemands.length}.`;
+        }
       }
     }
   } catch (err) {
     console.warn("Aviso ao carregar memoria do DynamoDB:", err.message);
   }
 
-  return { memoryKey, history, profile, sgmSummary };
+  return { memoryKey, history, profile, sgmSummary, isManager };
 }
 
 async function saveMemory(memoryKey, userKey, messages) {
@@ -117,11 +145,15 @@ async function saveMemory(memoryKey, userKey, messages) {
   return trimmed;
 }
 
-function buildContextualPrompt({ identity, profile, sgmSummary, history, question }) {
+function buildContextualPrompt({ identity, profile, sgmSummary, history, question, isManager }) {
   const partes = [
-    "Você é o Assistente Virtual inteligente do Sistema de Gestão de Moradias Estudantis da UFERSA (SGM - PROAE/COAE).",
+    "Você é o Assistente Virtual oficial do Sistema de Gestão de Moradias Estudantis da UFERSA (SGM - PROAE/COAE).",
     "Responda sempre em português de forma clara, prestativa e objetiva.",
-    "IMPORTANTE: Você possui memória persistente no DynamoDB. Utilize as informações do perfil do usuário e o histórico das mensagens anteriores abaixo para lembrar nomes, preferências, quartos, demandas relatadas e fatos mencionados anteriormente pelo usuário.",
+    "Regras normativas da moradia UFERSA: RN01 matrícula mínima de 4 disciplinas; RN02 desligamento se reprovar por falta ou mais de 2 por média; RN03 proibido trancamento de semestre; RN04 prazo máximo = duração regular do curso + 2 semestres; RN05 proibido acumular Moradia com Auxílio Transporte; RN06 recadastramento semestral obrigatório.",
+    isManager
+      ? "O usuário atual é um GESTOR (PROAE/COAE) com permissão administrativa."
+      : "SIGILO E CONFIDENCIALIDADE: O usuário atual é um MORADOR (Discente). Forneça apenas informações sobre o próprio cadastro dele e sobre normas gerais da UFERSA. Jamais exponha ou comente situação acadêmica ou desligamento de terceiros.",
+    "IMPORTANTE: Utilize o histórico da conversa anterior abaixo (memória persistente no DynamoDB) para lembrar informações, contexto e preferências informadas anteriormente pelo usuário.",
   ];
 
   const userDesc = [
@@ -290,9 +322,10 @@ export const handler = async (event) => {
   }
 
   const action = payload.action || "sendMessage";
-  const { memoryKey, history, profile, sgmSummary } = await loadUserContextAndMemory(
+  const { memoryKey, history, profile, sgmSummary, isManager } = await loadUserContextAndMemory(
     identity.userKey,
-    identity.email
+    identity.email,
+    identity.groups
   );
 
   // Retornar histórico salvo na memória do DynamoDB ao abrir o chat
@@ -335,6 +368,7 @@ export const handler = async (event) => {
     sgmSummary,
     history,
     question: pergunta,
+    isManager,
   });
 
   const modelos = [
