@@ -21,6 +21,7 @@ const formatarTelefone = (valor) => {
 
 export default function StudentPortalView({
   currentUser,
+  profilePhotoUrl,
   demands,
   onOpenTermo,
   onOpenNewDemand,
@@ -132,8 +133,18 @@ export default function StudentPortalView({
       <div className="bg-gradient-to-r from-ufersa-blue-800 to-ufersa-blue-950 text-white rounded-3xl p-6 shadow-md border border-ufersa-blue-700 relative overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
           <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-ufersa-green-400 to-ufersa-green-600 flex items-center justify-center text-slate-950 font-black text-2xl shadow-md border-2 border-ufersa-green-300/40">
-              {currentUser?.nome ? currentUser.nome.charAt(0) : 'T'}
+            <div className="w-16 h-16 rounded-2xl overflow-hidden bg-gradient-to-br from-ufersa-green-400 to-ufersa-green-600 flex items-center justify-center text-slate-950 font-black text-2xl shadow-md border-2 border-ufersa-green-300/40 shrink-0">
+              {profilePhotoUrl ? (
+                <img
+                  src={profilePhotoUrl}
+                  alt={currentUser?.nome || 'Morador'}
+                  className="w-full h-full object-cover"
+                />
+              ) : currentUser?.nome ? (
+                currentUser.nome.charAt(0)
+              ) : (
+                'M'
+              )}
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -201,8 +212,8 @@ export default function StudentPortalView({
                 <span className="text-slate-800">{currentUser?.dataPosse || '15/03/2022'}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-slate-500">Autenticação Digital:</span>
-                <span className="font-mono text-xs text-slate-600">SHA256: 7f89a...bc41</span>
+                <span className="text-slate-500">Validação Eletrônica:</span>
+                <span className="text-xs font-medium text-slate-700">Registro Institucional PROAE</span>
               </div>
             </div>
           </div>

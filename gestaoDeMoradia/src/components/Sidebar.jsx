@@ -134,10 +134,10 @@ export default function Sidebar({
   const chatItem = {
     id: 'chat',
     label: 'Assistente Virtual',
-    sublabel: 'Chat com IA (Gemini)',
+    sublabel: 'Tira-Dúvidas da Moradia',
     icon: MessageCircle,
-    badge: 'IA',
-    badgeColor: 'bg-violet-100 text-violet-800 border-violet-300',
+    badge: 'Online',
+    badgeColor: 'bg-ufersa-green-100 text-ufersa-green-800 border-ufersa-green-300',
   };
 
   const itemsToRender = [

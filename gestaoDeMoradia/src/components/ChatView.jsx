@@ -9,12 +9,10 @@ import {
   Image as ImageIcon,
   X,
   UploadCloud,
-  Database,
-  Trash2,
-  ShieldCheck,
+  RotateCcw,
 } from 'lucide-react';
 import { useAuth } from '../context/useAuth';
-import { createChatSocket, DEFAULT_WS_URL } from '../services/chatSocket';
+import { createChatSocket } from '../services/chatSocket';
 import { uploadProfileImage } from '../services/profileService';
 
 const SUGGESTIONS_BY_ROLE = {
@@ -31,10 +29,9 @@ const SUGGESTIONS_BY_ROLE = {
 };
 
 export default function ChatView() {
-  const { authTokens, currentUser } = useAuth();
+  const { authTokens, currentUser, setCurrentUser } = useAuth();
   const [status, setStatus] = useState('connecting');
   const [messages, setMessages] = useState([]);
-  const [memoryCount, setMemoryCount] = useState(0);
   const [input, setInput] = useState('');
   const [waiting, setWaiting] = useState(false);
   const [selectedImage, setSelectedImage] = useState(null);
@@ -45,7 +42,6 @@ export default function ChatView() {
   const endRef = useRef(null);
   const fileInputRef = useRef(null);
 
-  // Critério: exclusivamente token JWT emitido pelo AWS Cognito
   const idToken = authTokens?.provider !== 'google' ? authTokens?.idToken : null;
 
   useEffect(() => {
@@ -67,21 +63,16 @@ export default function ChatView() {
               }))
             : [];
           setMessages(restored);
-          setMemoryCount(data.memoryCount ?? restored.length);
           return;
         }
         if (data?.type === 'memory_cleared') {
           setMessages([]);
-          setMemoryCount(0);
           setWaiting(false);
           return;
         }
         if (!data?.type && /timed out/i.test(data?.message || '')) return;
 
         setWaiting(false);
-        if (typeof data?.memoryCount === 'number') {
-          setMemoryCount(data.memoryCount);
-        }
         setMessages((prev) => [
           ...prev,
           { from: 'bot', text: data.message, error: data.type === 'error' },
@@ -101,7 +92,7 @@ export default function ChatView() {
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
-      alert('Por favor, selecione um arquivo de imagem válido (JPG, PNG, WebP).');
+      alert('Por favor, selecione um arquivo de imagem válido (JPG, PNG ou WebP).');
       return;
     }
 
@@ -115,7 +106,7 @@ export default function ChatView() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleClearMemory = () => {
+  const handleClearConversation = () => {
     if (socketRef.current && status === 'open') {
       socketRef.current.clearMemory();
     }
@@ -143,32 +134,36 @@ export default function ChatView() {
           token: idToken,
         });
 
+        const uploadedUrl = res?.imageUrl || res?.user?.profileImageUrl || imagePreview;
+        if (uploadedUrl && setCurrentUser) {
+          setCurrentUser((prev) => (prev ? { ...prev, foto: uploadedUrl } : prev));
+        }
+
         setMessages((prev) => [
           ...prev,
           {
             from: 'user',
-            text: text || 'Foto enviada com sucesso para /profile:',
-            imageUrl: res?.imageUrl || imagePreview,
+            text: text || 'Foto de perfil atualizada:',
+            imageUrl: uploadedUrl,
           },
         ]);
 
         if (socketRef.current && status === 'open') {
           const msgToSend = text
-            ? `${text} [Atualizei minha foto de perfil no S3]`
-            : 'Acabei de atualizar minha foto de perfil no sistema SGM.';
+            ? `${text} [Atualizei minha foto de perfil]`
+            : 'Acabei de atualizar minha foto de perfil no sistema.';
           socketRef.current.send(msgToSend);
           setWaiting(true);
         }
 
         handleRemoveImage();
         setInput('');
-      } catch (err) {
-        console.error('Erro ao enviar imagem no chat:', err);
+      } catch {
         setMessages((prev) => [
           ...prev,
           {
             from: 'bot',
-            text: `Erro ao enviar imagem para /profile: ${err.message}`,
+            text: 'Não foi possível atualizar sua foto de perfil no momento.',
             error: true,
           },
         ]);
@@ -184,9 +179,9 @@ export default function ChatView() {
   if (!idToken) {
     return (
       <div className="p-6 bg-amber-50 border border-amber-200 rounded-2xl text-amber-900 space-y-2">
-        <p className="font-bold text-sm">Autenticação AWS Cognito Necessária</p>
+        <p className="font-bold text-sm">Acesso Institucional Necessário</p>
         <p className="text-xs leading-relaxed">
-          O Assistente Virtual em <code className="font-mono bg-amber-100 px-1.5 py-0.5 rounded">{DEFAULT_WS_URL}</code> é protegido exclusivamente por token JWT gerado pelo <strong>AWS Cognito</strong>. Faça logout e entre com um dos e-mails institucionais cadastrados no Cognito.
+          Para utilizar o Assistente Virtual, entre na plataforma utilizando seu e-mail institucional e senha cadastrados.
         </p>
       </div>
     );
@@ -194,40 +189,28 @@ export default function ChatView() {
 
   return (
     <div className="flex flex-col h-[calc(100vh-10rem)] bg-white border border-slate-200 rounded-2xl shadow-xs">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-slate-200 bg-slate-50/60 rounded-t-2xl">
+      {/* Header Limpo */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-200 bg-slate-50/60 rounded-t-2xl">
         <div>
           <div className="flex items-center gap-2">
             <Bot className="w-5 h-5 text-ufersa-blue-700" />
-            <h2 className="font-bold text-slate-800">Assistente Virtual IA (Gemini + Memória)</h2>
+            <h2 className="font-bold text-slate-800">Assistente Virtual da Moradia</h2>
           </div>
-          <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[11px] text-slate-500">
-            <span className="font-mono">{DEFAULT_WS_URL.replace(/^wss?:\/\//, '')}</span>
-            <span>•</span>
-            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-              <ShieldCheck className="w-3 h-3" /> Cognito JWT ({currentUser?.email})
-            </span>
-          </div>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Atendimento inteligente sobre normas, recadastramento e acompanhamento da residência
+          </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <span
-            className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200"
-            title="Histórico de conversa persistido no DynamoDB por usuário"
-          >
-            <Database className="w-3 h-3 text-indigo-600" />
-            Memória: {memoryCount} msgs
-          </span>
-
-          {memoryCount > 0 && status === 'open' && (
+          {messages.length > 0 && status === 'open' && (
             <button
               type="button"
-              onClick={handleClearMemory}
-              className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200 hover:border-rose-200 transition cursor-pointer"
-              title="Limpar memória conversacional salva no DynamoDB"
+              onClick={handleClearConversation}
+              className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 transition cursor-pointer"
+              title="Iniciar uma nova conversa"
             >
-              <Trash2 className="w-3 h-3" />
-              Limpar Memória
+              <RotateCcw className="w-3 h-3" />
+              Nova Conversa
             </button>
           )}
 
@@ -241,7 +224,7 @@ export default function ChatView() {
             }`}
           >
             {status === 'open' ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-            {status === 'open' ? 'Conectado' : status === 'connecting' ? 'Conectando...' : 'Desconectado'}
+            {status === 'open' ? 'Online' : status === 'connecting' ? 'Conectando...' : 'Offline'}
           </span>
         </div>
       </div>
@@ -251,11 +234,11 @@ export default function ChatView() {
         {messages.length === 0 && !waiting && (
           <div className="max-w-xl mx-auto mt-6 space-y-4 text-center">
             <p className="text-sm text-slate-500">
-              Tire dúvidas sobre normas da moradia estudantil, situação da vaga, recadastramento ou demandas. O assistente mantém o histórico da sua conversa salvo automaticamente.
+              Olá, <strong>{currentUser?.nome?.split(' ')[0] || 'estudante'}</strong>! Como posso ajudar você hoje na gestão ou acompanhamento da moradia universitária?
             </p>
             <div className="space-y-2 text-left">
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 text-center">
-                Perguntas rápidas sugeridas:
+                Dúvidas frequentes:
               </p>
               {(currentUser?.role === 'morador'
                 ? SUGGESTIONS_BY_ROLE.morador
@@ -291,7 +274,7 @@ export default function ChatView() {
                 <div className="mb-2 rounded-xl overflow-hidden border border-white/20 bg-black/10">
                   <img
                     src={m.imageUrl}
-                    alt="Imagem enviada"
+                    alt="Foto enviada"
                     className="max-h-56 w-auto max-w-full rounded-xl object-cover"
                   />
                 </div>
@@ -305,13 +288,13 @@ export default function ChatView() {
         {uploadingImage && (
           <div className="flex items-center gap-2 text-slate-500 text-sm justify-end">
             <Loader2 className="w-4 h-4 animate-spin text-ufersa-blue-700" />
-            <span>Enviando imagem para S3 via api.thyago.soneca.web.ufersa.dev.br/profile...</span>
+            <span>Atualizando foto de perfil...</span>
           </div>
         )}
 
         {waiting && (
           <div className="flex items-center gap-2 text-slate-500 text-sm">
-            <Loader2 className="w-4 h-4 animate-spin" /> Gemini está consultando a memória e respondendo...
+            <Loader2 className="w-4 h-4 animate-spin" /> Assistente está digitando...
           </div>
         )}
         <div ref={endRef} />
@@ -325,8 +308,10 @@ export default function ChatView() {
               <img src={imagePreview} alt="Preview" className="w-full h-full object-cover" />
             </div>
             <div>
-              <p className="text-xs font-semibold text-slate-700 truncate max-w-xs">{selectedImage?.name}</p>
-              <p className="text-[10px] text-slate-400">Pronto para envio para o S3 via rota /profile</p>
+              <p className="text-xs font-semibold text-slate-700 truncate max-w-xs">
+                {selectedImage?.name}
+              </p>
+              <p className="text-[10px] text-slate-400">Nova foto selecionada para o seu perfil</p>
             </div>
           </div>
           <button
@@ -356,7 +341,7 @@ export default function ChatView() {
           onClick={() => fileInputRef.current?.click()}
           disabled={uploadingImage}
           className="p-2.5 text-slate-500 hover:text-ufersa-blue-700 hover:bg-slate-100 rounded-xl transition cursor-pointer"
-          title="Anexar imagem (Upload S3 /profile)"
+          title="Atualizar foto de perfil"
         >
           <ImageIcon className="w-5 h-5" />
         </button>
@@ -364,24 +349,32 @@ export default function ChatView() {
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={selectedImage ? 'Adicione uma mensagem com a imagem...' : 'Digite sua pergunta (o assistente lembra das mensagens anteriores)...'}
+          placeholder={
+            selectedImage
+              ? 'Adicione uma mensagem opcional...'
+              : 'Digite sua dúvida sobre a moradia estudantil...'
+          }
           className="flex-1 px-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-ufersa-blue-500"
         />
 
         <button
           type="submit"
-          disabled={uploadingImage || (!input.trim() && !selectedImage) || (status !== 'open' && !selectedImage)}
+          disabled={
+            uploadingImage ||
+            (!input.trim() && !selectedImage) ||
+            (status !== 'open' && !selectedImage)
+          }
           className="px-4 py-2 bg-ufersa-blue-700 text-white rounded-xl disabled:opacity-50 flex items-center gap-1 cursor-pointer font-medium text-sm transition hover:bg-ufersa-blue-800"
         >
           {uploadingImage ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Enviando...</span>
+              <span>Salvando...</span>
             </>
           ) : selectedImage ? (
             <>
               <UploadCloud className="w-4 h-4" />
-              <span>Enviar Foto</span>
+              <span>Salvar Foto</span>
             </>
           ) : (
             <>

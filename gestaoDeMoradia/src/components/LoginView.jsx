@@ -63,9 +63,9 @@ function DemoAccess({ username, onSelect }) {
       <div className="mb-3 flex items-center justify-between gap-3">
         <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
           <Sparkles className="h-3.5 w-3.5 text-blue-600" />
-          Contas de Teste (AWS Cognito)
+          Acesso Rápido
         </span>
-        <span className="text-[11px] text-slate-400">Senha: Teste@2026</span>
+        <span className="text-[11px] text-slate-400">Perfis de avaliação</span>
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {DEMO_ACCOUNTS.map((account) => (

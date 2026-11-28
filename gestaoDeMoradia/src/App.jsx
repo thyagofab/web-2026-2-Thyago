@@ -20,7 +20,11 @@ import CadastrarMembroModal from './components/CadastrarMembroModal';
 import ProfileModal from './components/ProfileModal';
 import LoginView from './components/LoginView';
 import { useAuth } from './context/useAuth';
-import { fetchPersistedSgmState, persistSgmState } from './services/profileService';
+import {
+  fetchPersistedSgmState,
+  persistSgmState,
+  getProfileImage,
+} from './services/profileService';
 
 import {
   CAMPI,
@@ -84,7 +88,7 @@ function getTabFromPath(pathname) {
 }
 
 export default function App() {
-  const { currentUser, authTokens, isAuthenticated, logout } = useAuth();
+  const { currentUser, setCurrentUser, authTokens, isAuthenticated, logout } = useAuth();
   const activeToken = authTokens?.idToken || authTokens?.accessToken || '';
 
   const currentRole = currentUser?.role || null;
@@ -174,7 +178,32 @@ export default function App() {
   const [demands, setDemands] = useState(INITIAL_DEMANDS);
   const [campaigns] = useState(INITIAL_CAMPAIGNS);
   const [logs, setLogs] = useState(INITIAL_LOGS);
-  const [syncBadge, setSyncBadge] = useState('');
+
+  // Carrega automaticamente a foto de perfil salva do usuário ao entrar na aplicação
+  useEffect(() => {
+    if (!isAuthenticated || !activeToken) return;
+    let cancelled = false;
+    getProfileImage({ token: activeToken })
+      .then((data) => {
+        if (cancelled || !data) return;
+        const imgUrl = data.imageUrl || data.user?.profileImageUrl || '';
+        if (imgUrl || data.user?.nome) {
+          setCurrentUser?.((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  nome: data.user?.nome || prev.nome,
+                  ...(imgUrl ? { foto: imgUrl } : {}),
+                }
+              : prev
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, activeToken, setCurrentUser]);
 
   useEffect(() => {
     if (!isAuthenticated || !activeToken) return;
@@ -214,16 +243,9 @@ export default function App() {
       demands: nextPartial.demands ?? demands,
       logs: nextPartial.logs ?? logs,
     };
-    setSyncBadge('Sincronizando em api.thyago.soneca.web.ufersa.dev.br...');
-    persistSgmState({ state: nextState, actionType, token: activeToken })
-      .then(() => {
-        setSyncBadge(`✓ Persistido no DynamoDB (${actionType})`);
-        setTimeout(() => setSyncBadge(''), 3200);
-      })
-      .catch((err) => {
-        console.warn('Falha ao sincronizar estado na API:', err);
-        setSyncBadge('');
-      });
+    persistSgmState({ state: nextState, actionType, token: activeToken }).catch((err) => {
+      console.warn('Falha ao sincronizar estado na API:', err);
+    });
   };
 
   // Estados dos Modais
@@ -780,8 +802,8 @@ export default function App() {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
       usuario: `${currentUser?.nome || 'Gestão PROAE'} (PROAE Central)`,
-      tipoAcao: 'Cadastro de Novo Membro (Cognito)',
-      detalhes: `Novo usuário ${newMember.nome} (${newMember.role.toUpperCase()}) criado no AWS Cognito para ${newMember.campusNome}.`,
+      tipoAcao: 'Cadastro de Novo Membro',
+      detalhes: `Novo usuário ${newMember.nome} (${newMember.role.toUpperCase()}) cadastrado para ${newMember.campusNome}.`,
       campus: newMember.campusNome,
     };
     const nextLogs = [newLog, ...logs];
@@ -931,6 +953,7 @@ export default function App() {
           {effectiveActiveTab === 'student_portal' && currentRole === 'morador' && (
             <StudentPortalView
               currentUser={currentStudentUser}
+              profilePhotoUrl={currentUser?.foto}
               demands={demands}
               onOpenTermo={handleOpenTermo}
               onOpenNewDemand={() => setNewDemandModalOpen(true)}
@@ -1006,12 +1029,6 @@ export default function App() {
         isOpen={profileModalOpen}
         onClose={() => setProfileModalOpen(false)}
       />
-
-      {syncBadge && (
-        <div className="fixed bottom-4 right-4 z-50 bg-slate-900 text-emerald-300 border border-slate-700 px-3.5 py-2 rounded-xl shadow-lg text-xs font-mono">
-          {syncBadge}
-        </div>
-      )}
     </div>
   );
 }

@@ -104,20 +104,17 @@ export function AuthProvider({ children }) {
       return { success: true, user: userObj };
     } catch (err) {
       console.error('Erro no login Cognito:', err);
-      let friendlyMessage = err.message || 'Erro ao realizar login.';
-      if (friendlyMessage.includes('SECRET_HASH')) {
-        friendlyMessage =
-          'O App Client do Cognito requer Client Secret configurado (VITE_COGNITO_CLIENT_SECRET).';
-      } else if (
-        friendlyMessage.includes('NotAuthorizedException') ||
-        friendlyMessage.includes('Incorrect username or password')
+      let friendlyMessage = 'Não foi possível autenticar. Verifique suas credenciais.';
+      if (
+        err.message?.includes('NotAuthorizedException') ||
+        err.message?.includes('Incorrect username or password')
       ) {
-        friendlyMessage = 'Usuário ou senha incorretos no AWS Cognito.';
-      } else if (friendlyMessage.includes('UserNotFoundException')) {
-        friendlyMessage = 'Usuário não encontrado no AWS Cognito.';
-      } else if (friendlyMessage.includes('ROLE_NOT_CONFIGURED')) {
+        friendlyMessage = 'E-mail institucional ou senha incorretos.';
+      } else if (err.message?.includes('UserNotFoundException')) {
+        friendlyMessage = 'Usuário não encontrado no cadastro institucional.';
+      } else if (err.message?.includes('ROLE_NOT_CONFIGURED')) {
         friendlyMessage =
-          'Usuário autenticado, mas sem cargo configurado no Cognito. Solicite inclusão no grupo PROAE, COAE ou MORADOR.';
+          'Seu usuário ainda não possui perfil de acesso vinculado. Solicite liberação à PROAE.';
       }
       setAuthError(friendlyMessage);
       setLoading(false);

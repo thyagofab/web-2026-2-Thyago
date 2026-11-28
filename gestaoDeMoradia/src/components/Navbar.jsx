@@ -37,6 +37,7 @@ export default function Navbar({
     : imminentVacanciesCount + academicAlertsCount + pendingDemandsCount;
 
   const [notifOpen, setNotifOpen] = useState(false);
+  const [failedAvatarSrc, setFailedAvatarSrc] = useState(null);
   const notifRef = useRef(null);
 
   useEffect(() => {
@@ -273,10 +274,19 @@ export default function Navbar({
                 type="button"
                 onClick={onOpenProfile}
                 className="flex items-center gap-2 text-left hover:bg-ufersa-blue-800/60 p-1 rounded-lg transition cursor-pointer"
-                title="Configurar Perfil e Foto (S3 / DynamoDB)"
+                title="Meu Perfil"
               >
-                <div className="w-8 h-8 rounded-full bg-ufersa-blue-800 border border-ufersa-blue-600 flex items-center justify-center text-ufersa-green-400 shrink-0">
-                  <UserCircle className="w-5 h-5" />
+                <div className="w-8 h-8 rounded-full overflow-hidden bg-ufersa-blue-800 border border-ufersa-blue-500 flex items-center justify-center text-ufersa-green-400 shrink-0">
+                  {currentUser?.foto && currentUser.foto !== failedAvatarSrc ? (
+                    <img
+                      src={currentUser.foto}
+                      alt={currentUser.nome || 'Foto de perfil'}
+                      className="w-full h-full object-cover"
+                      onError={() => setFailedAvatarSrc(currentUser.foto)}
+                    />
+                  ) : (
+                    <UserCircle className="w-5 h-5" />
+                  )}
                 </div>
                 <div className="hidden sm:flex flex-col text-right pl-1">
                   <span className="text-xs font-bold text-white leading-tight truncate max-w-[130px]">

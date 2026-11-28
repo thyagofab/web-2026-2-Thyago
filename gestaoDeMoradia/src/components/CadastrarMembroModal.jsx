@@ -74,9 +74,9 @@ export default function CadastrarMembroModal({ isOpen, onClose, onMemberCreated,
     setSubmitting(true);
     try {
       const token = authTokens?.idToken || authTokens?.accessToken || '';
-      const res = await createCognitoMember({ memberData: newMember, token });
+      await createCognitoMember({ memberData: newMember, token });
       onMemberCreated(newMember);
-      setSuccessMsg(res.message || `Membro ${nome} (${roleType.toUpperCase()}) criado no AWS Cognito e DynamoDB!`);
+      setSuccessMsg(`Membro ${nome} cadastrado com sucesso na plataforma!`);
 
       setTimeout(() => {
         setNome('');
@@ -87,7 +87,7 @@ export default function CadastrarMembroModal({ isOpen, onClose, onMemberCreated,
         onClose();
       }, 1500);
     } catch (err) {
-      setErrorMsg(err.message || 'Erro ao criar usuário no AWS Cognito.');
+      setErrorMsg(err.message || 'Não foi possível concluir o cadastro do membro.');
     } finally {
       setSubmitting(false);
     }
@@ -119,7 +119,7 @@ export default function CadastrarMembroModal({ isOpen, onClose, onMemberCreated,
         {/* Content */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
-            Cria o usuário diretamente no <strong>AWS Cognito</strong> (com grupo PROAE, COAE ou MORADOR) e persiste os dados no <strong>DynamoDB</strong> via <code className="font-mono">api.thyago.soneca.web.ufersa.dev.br/members</code>.
+            Cadastre servidores (PROAE/COAE) ou discentes convocados utilizando o e-mail institucional da UFERSA.
           </div>
           
           {successMsg && (
@@ -274,7 +274,7 @@ export default function CadastrarMembroModal({ isOpen, onClose, onMemberCreated,
               className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-mono bg-slate-50"
             />
             <p className="text-[11px] text-slate-400 mt-1">
-              O usuário deverá redefinir essa senha no primeiro acesso conforme o fluxo do Cognito.
+              Informe esta senha inicial ao novo membro para seu acesso institucional.
             </p>
           </div>
 
@@ -293,7 +293,7 @@ export default function CadastrarMembroModal({ isOpen, onClose, onMemberCreated,
               className="px-5 py-2 bg-ufersa-blue-700 hover:bg-ufersa-blue-800 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition shadow-xs flex items-center gap-1.5 cursor-pointer"
             >
               {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
-              <span>{submitting ? 'Criando no Cognito...' : 'Concluir Cadastro'}</span>
+              <span>{submitting ? 'Cadastrando...' : 'Concluir Cadastro'}</span>
             </button>
           </div>
         </form>
