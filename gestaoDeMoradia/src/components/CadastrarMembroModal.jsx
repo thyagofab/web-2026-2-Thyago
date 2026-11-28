@@ -1,15 +1,19 @@
 import { useState } from 'react';
-import { X, UserPlus, Shield, School, User, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { X, UserPlus, Shield, School, User, CheckCircle2, AlertTriangle, Loader2 } from 'lucide-react';
 import { CAMPI } from '../data/mockData';
+import { createCognitoMember } from '../services/profileService';
+import { useAuth } from '../context/useAuth';
 
 export default function CadastrarMembroModal({ isOpen, onClose, onMemberCreated, currentUserRole }) {
+  const { authTokens } = useAuth();
   const [roleType, setRoleType] = useState('gestor_coae'); // 'gestor_coae', 'gestor_proae', 'morador'
   const [nome, setNome] = useState('');
   const [email, setEmail] = useState('');
   const [campusId, setCampusId] = useState('mossoro');
   const [matricula, setMatricula] = useState('');
   const [curso, setCurso] = useState('');
-  const [tempPassword, setTempPassword] = useState('Ufersa2026!');
+  const [tempPassword, setTempPassword] = useState('Teste@2026');
+  const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -36,7 +40,7 @@ export default function CadastrarMembroModal({ isOpen, onClose, onMemberCreated,
     );
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
@@ -67,17 +71,26 @@ export default function CadastrarMembroModal({ isOpen, onClose, onMemberCreated,
       criadoPor: 'PROAE Central',
     };
 
-    onMemberCreated(newMember);
-    setSuccessMsg(`Membro ${nome} (${roleType.toUpperCase()}) cadastrado com sucesso!`);
+    setSubmitting(true);
+    try {
+      const token = authTokens?.idToken || authTokens?.accessToken || '';
+      const res = await createCognitoMember({ memberData: newMember, token });
+      onMemberCreated(newMember);
+      setSuccessMsg(res.message || `Membro ${nome} (${roleType.toUpperCase()}) criado no AWS Cognito e DynamoDB!`);
 
-    setTimeout(() => {
-      setNome('');
-      setEmail('');
-      setMatricula('');
-      setCurso('');
-      setSuccessMsg('');
-      onClose();
-    }, 1200);
+      setTimeout(() => {
+        setNome('');
+        setEmail('');
+        setMatricula('');
+        setCurso('');
+        setSuccessMsg('');
+        onClose();
+      }, 1500);
+    } catch (err) {
+      setErrorMsg(err.message || 'Erro ao criar usuário no AWS Cognito.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -105,9 +118,8 @@ export default function CadastrarMembroModal({ isOpen, onClose, onMemberCreated,
 
         {/* Content */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs text-blue-800">
-            Este formulário registra o membro na demonstração da aplicação. A criação de
-            usuários no Cognito deve ser feita por um backend protegido com permissões AWS.
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+            Cria o usuário diretamente no <strong>AWS Cognito</strong> (com grupo PROAE, COAE ou MORADOR) e persiste os dados no <strong>DynamoDB</strong> via <code className="font-mono">api.thyago.soneca.web.ufersa.dev.br/members</code>.
           </div>
           
           {successMsg && (
@@ -277,10 +289,11 @@ export default function CadastrarMembroModal({ isOpen, onClose, onMemberCreated,
             </button>
             <button
               type="submit"
-              className="px-5 py-2 bg-ufersa-blue-700 hover:bg-ufersa-blue-800 text-white text-xs font-bold rounded-xl transition shadow-xs flex items-center gap-1.5 cursor-pointer"
+              disabled={submitting}
+              className="px-5 py-2 bg-ufersa-blue-700 hover:bg-ufersa-blue-800 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition shadow-xs flex items-center gap-1.5 cursor-pointer"
             >
-              <UserPlus className="w-4 h-4" />
-              <span>Concluir Cadastro</span>
+              {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
+              <span>{submitting ? 'Criando no Cognito...' : 'Concluir Cadastro'}</span>
             </button>
           </div>
         </form>

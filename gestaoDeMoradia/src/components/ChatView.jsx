@@ -1,13 +1,33 @@
 import { useEffect, useRef, useState } from 'react';
-import { Send, Bot, User, Wifi, WifiOff, Loader2, Image as ImageIcon, X, UploadCloud } from 'lucide-react';
+import {
+  Send,
+  Bot,
+  User,
+  Wifi,
+  WifiOff,
+  Loader2,
+  Image as ImageIcon,
+  X,
+  UploadCloud,
+  Database,
+  Trash2,
+  ShieldCheck,
+} from 'lucide-react';
 import { useAuth } from '../context/useAuth';
-import { createChatSocket } from '../services/chatSocket';
+import { createChatSocket, DEFAULT_WS_URL } from '../services/chatSocket';
 import { uploadProfileImage } from '../services/profileService';
 
+const MEMORY_SUGGESTIONS = [
+  'Olá! Meu nome preferido é Thyago, estudo Ciência da Computação e costumo estudar após as 20h no Quarto 101. Guarde essas informações na memória.',
+  'Com base no que conversamos antes, qual é o meu curso, meu quarto e em qual horário costumo estudar?',
+  'Quais são as regras de matrícula mínima e reprovação para manter minha vaga na moradia da UFERSA?',
+];
+
 export default function ChatView() {
-  const { authTokens } = useAuth();
-  const [status, setStatus] = useState('connecting'); // connecting | open | closed
+  const { authTokens, currentUser } = useAuth();
+  const [status, setStatus] = useState('connecting');
   const [messages, setMessages] = useState([]);
+  const [memoryCount, setMemoryCount] = useState(0);
   const [input, setInput] = useState('');
   const [waiting, setWaiting] = useState(false);
   const [selectedImage, setSelectedImage] = useState(null);
@@ -18,6 +38,7 @@ export default function ChatView() {
   const endRef = useRef(null);
   const fileInputRef = useRef(null);
 
+  // Critério: exclusivamente token JWT emitido pelo AWS Cognito
   const idToken = authTokens?.provider !== 'google' ? authTokens?.idToken : null;
 
   useEffect(() => {
@@ -27,9 +48,33 @@ export default function ChatView() {
       onClose: () => setStatus('closed'),
       onError: () => setStatus('closed'),
       onMessage: (data) => {
-        if (data?.type === 'typing') return setWaiting(true);
+        if (data?.type === 'typing') {
+          setWaiting(true);
+          return;
+        }
+        if (data?.type === 'history') {
+          const restored = Array.isArray(data.messages)
+            ? data.messages.map((m) => ({
+                from: m.role === 'user' ? 'user' : 'bot',
+                text: m.text,
+              }))
+            : [];
+          setMessages(restored);
+          setMemoryCount(data.memoryCount ?? restored.length);
+          return;
+        }
+        if (data?.type === 'memory_cleared') {
+          setMessages([]);
+          setMemoryCount(0);
+          setWaiting(false);
+          return;
+        }
         if (!data?.type && /timed out/i.test(data?.message || '')) return;
+
         setWaiting(false);
+        if (typeof data?.memoryCount === 'number') {
+          setMemoryCount(data.memoryCount);
+        }
         setMessages((prev) => [
           ...prev,
           { from: 'bot', text: data.message, error: data.type === 'error' },
@@ -63,12 +108,26 @@ export default function ChatView() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  const handleClearMemory = () => {
+    if (socketRef.current && status === 'open') {
+      socketRef.current.clearMemory();
+    }
+  };
+
+  const sendTextMessage = (rawText) => {
+    const text = rawText.trim();
+    if (!text || status !== 'open') return;
+    socketRef.current.send(text);
+    setMessages((prev) => [...prev, { from: 'user', text }]);
+    setInput('');
+    setWaiting(true);
+  };
+
   const handleSend = async (e) => {
     e.preventDefault();
     const text = input.trim();
     if (!text && !selectedImage) return;
 
-    // Se houver imagem selecionada, faz o upload para a rota /profile usando fetch e token JWT
     if (selectedImage) {
       setUploadingImage(true);
       try {
@@ -77,7 +136,6 @@ export default function ChatView() {
           token: idToken,
         });
 
-        // Adiciona a imagem enviada na tela do chat
         setMessages((prev) => [
           ...prev,
           {
@@ -89,8 +147,8 @@ export default function ChatView() {
 
         if (socketRef.current && status === 'open') {
           const msgToSend = text
-            ? `${text} [Foto enviada para o perfil]`
-            : 'Enviei uma foto de perfil no sistema.';
+            ? `${text} [Atualizei minha foto de perfil no S3]`
+            : 'Acabei de atualizar minha foto de perfil no sistema SGM.';
           socketRef.current.send(msgToSend);
           setWaiting(true);
         }
@@ -113,18 +171,16 @@ export default function ChatView() {
       return;
     }
 
-    // Envio apenas de texto normal via WebSocket
-    if (!text || status !== 'open') return;
-    socketRef.current.send(text);
-    setMessages((prev) => [...prev, { from: 'user', text }]);
-    setInput('');
-    setWaiting(true);
+    sendTextMessage(text);
   };
 
   if (!idToken) {
     return (
-      <div className="p-6 bg-amber-50 border border-amber-200 rounded-xl text-amber-800">
-        O chat requer login com e-mail e senha (Amazon Cognito).
+      <div className="p-6 bg-amber-50 border border-amber-200 rounded-2xl text-amber-900 space-y-2">
+        <p className="font-bold text-sm">Autenticação AWS Cognito Necessária</p>
+        <p className="text-xs leading-relaxed">
+          O Assistente Virtual em <code className="font-mono bg-amber-100 px-1.5 py-0.5 rounded">{DEFAULT_WS_URL}</code> é protegido exclusivamente por token JWT gerado pelo <strong>AWS Cognito</strong>. Faça logout e entre com um dos e-mails institucionais cadastrados no Cognito.
+        </p>
       </div>
     );
   }
@@ -132,32 +188,83 @@ export default function ChatView() {
   return (
     <div className="flex flex-col h-[calc(100vh-10rem)] bg-white border border-slate-200 rounded-2xl shadow-xs">
       {/* Header */}
-      <div className="flex items-center justify-between px-5 py-3 border-b border-slate-200">
-        <div className="flex items-center gap-2">
-          <Bot className="w-5 h-5 text-ufersa-blue-700" />
-          <h2 className="font-bold text-slate-800">Assistente Virtual (Gemini)</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-slate-200 bg-slate-50/60 rounded-t-2xl">
+        <div>
+          <div className="flex items-center gap-2">
+            <Bot className="w-5 h-5 text-ufersa-blue-700" />
+            <h2 className="font-bold text-slate-800">Assistente Virtual IA (Gemini + Memória)</h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[11px] text-slate-500">
+            <span className="font-mono">{DEFAULT_WS_URL.replace(/^wss?:\/\//, '')}</span>
+            <span>•</span>
+            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+              <ShieldCheck className="w-3 h-3" /> Cognito JWT ({currentUser?.email})
+            </span>
+          </div>
         </div>
-        <span
-          className={`flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-full ${
-            status === 'open'
-              ? 'bg-green-100 text-green-800'
-              : status === 'connecting'
-              ? 'bg-amber-100 text-amber-800'
-              : 'bg-rose-100 text-rose-800'
-          }`}
-        >
-          {status === 'open' ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-          {status === 'open' ? 'Conectado' : status === 'connecting' ? 'Conectando...' : 'Desconectado'}
-        </span>
+
+        <div className="flex items-center gap-2">
+          <span
+            className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200"
+            title="Histórico de conversa persistido no DynamoDB por usuário"
+          >
+            <Database className="w-3 h-3 text-indigo-600" />
+            Memória: {memoryCount} msgs
+          </span>
+
+          {memoryCount > 0 && status === 'open' && (
+            <button
+              type="button"
+              onClick={handleClearMemory}
+              className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200 hover:border-rose-200 transition cursor-pointer"
+              title="Limpar memória conversacional salva no DynamoDB"
+            >
+              <Trash2 className="w-3 h-3" />
+              Limpar Memória
+            </button>
+          )}
+
+          <span
+            className={`flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full ${
+              status === 'open'
+                ? 'bg-green-100 text-green-800'
+                : status === 'connecting'
+                ? 'bg-amber-100 text-amber-800'
+                : 'bg-rose-100 text-rose-800'
+            }`}
+          >
+            {status === 'open' ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+            {status === 'open' ? 'Conectado' : status === 'connecting' ? 'Conectando...' : 'Desconectado'}
+          </span>
+        </div>
       </div>
 
       {/* Messages Body */}
       <div className="flex-1 overflow-y-auto p-5 space-y-4">
-        {messages.length === 0 && (
-          <p className="text-center text-sm text-slate-400 mt-10">
-            Envie uma pergunta ou clique no ícone de imagem para enviar uma foto para o perfil.
-          </p>
+        {messages.length === 0 && !waiting && (
+          <div className="max-w-xl mx-auto mt-6 space-y-4 text-center">
+            <p className="text-sm text-slate-500">
+              O agente possui <strong>memória persistente no DynamoDB</strong> vinculada ao seu usuário Cognito (mesmo recarregando a página, ele lembra do histórico e do seu perfil).
+            </p>
+            <div className="space-y-2 text-left">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 text-center">
+                Sugestões para testar memória em sala:
+              </p>
+              {MEMORY_SUGGESTIONS.map((sug, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  disabled={status !== 'open'}
+                  onClick={() => sendTextMessage(sug)}
+                  className="w-full text-left text-xs p-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 transition cursor-pointer disabled:opacity-50"
+                >
+                  “{sug}”
+                </button>
+              ))}
+            </div>
+          </div>
         )}
+
         {messages.map((m, i) => (
           <div key={i} className={`flex gap-2 ${m.from === 'user' ? 'justify-end' : 'justify-start'}`}>
             {m.from === 'bot' && <Bot className="w-6 h-6 text-ufersa-blue-700 shrink-0 mt-1" />}
@@ -188,13 +295,13 @@ export default function ChatView() {
         {uploadingImage && (
           <div className="flex items-center gap-2 text-slate-500 text-sm justify-end">
             <Loader2 className="w-4 h-4 animate-spin text-ufersa-blue-700" />
-            <span>Enviando imagem para S3 (/profile)...</span>
+            <span>Enviando imagem para S3 via api.thyago.soneca.web.ufersa.dev.br/profile...</span>
           </div>
         )}
 
         {waiting && (
           <div className="flex items-center gap-2 text-slate-500 text-sm">
-            <Loader2 className="w-4 h-4 animate-spin" /> Gemini está pensando...
+            <Loader2 className="w-4 h-4 animate-spin" /> Gemini está consultando a memória e respondendo...
           </div>
         )}
         <div ref={endRef} />
@@ -247,7 +354,7 @@ export default function ChatView() {
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={selectedImage ? 'Adicione uma mensagem com a imagem...' : 'Digite sua pergunta...'}
+          placeholder={selectedImage ? 'Adicione uma mensagem com a imagem...' : 'Digite sua pergunta (o assistente lembra das mensagens anteriores)...'}
           className="flex-1 px-4 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-ufersa-blue-500"
         />
 

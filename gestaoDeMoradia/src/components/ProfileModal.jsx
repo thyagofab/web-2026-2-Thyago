@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   X,
   Upload,
@@ -16,7 +16,7 @@ import {
   BookOpen,
   MapPin,
 } from 'lucide-react';
-import { updateProfile, getProfileImage } from '../services/profileService';
+import { updateProfile, getProfileImage, DEFAULT_API_BASE_URL } from '../services/profileService';
 import { useAuth } from '../context/useAuth';
 
 export default function ProfileModal({ isOpen, onClose }) {
@@ -41,21 +41,12 @@ export default function ProfileModal({ isOpen, onClose }) {
   const [fetchingData, setFetchingData] = useState(false);
   const [statusMessage, setStatusMessage] = useState({ type: '', text: '' });
   const [dynamoItem, setDynamoItem] = useState(null);
-  const [customApiUrl, setCustomApiUrl] = useState(
-    import.meta.env?.VITE_API_GATEWAY_URL || 'https://b8vjk5qdkj.execute-api.us-east-1.amazonaws.com/prod'
-  );
+  const [customApiUrl, setCustomApiUrl] = useState(DEFAULT_API_BASE_URL);
   const [showConfig, setShowConfig] = useState(false);
 
   const fileInputRef = useRef(null);
 
-  // Busca dados cadastrais do DynamoDB e foto do S3 via GET /profile ao abrir
-  useEffect(() => {
-    if (isOpen) {
-      loadProfileData();
-    }
-  }, [isOpen]);
-
-  const loadProfileData = async () => {
+  const loadProfileData = useCallback(async () => {
     if (!token && !currentUser?.isDemo) return;
     setFetchingData(true);
     setStatusMessage({ type: '', text: '' });
@@ -83,7 +74,37 @@ export default function ProfileModal({ isOpen, onClose }) {
     } finally {
       setFetchingData(false);
     }
-  };
+  }, [token, currentUser?.isDemo, customApiUrl]);
+
+  // Busca dados cadastrais do DynamoDB e foto do S3 via GET /profile ao abrir
+  useEffect(() => {
+    if (!isOpen || (!token && !currentUser?.isDemo)) return;
+    let cancelled = false;
+    getProfileImage({ token, customUrl: customApiUrl })
+      .then((data) => {
+        if (cancelled) return;
+        if (data?.user) {
+          setFormData((prev) => ({
+            ...prev,
+            nome: data.user.nome || prev.nome,
+            email: data.user.email || prev.email,
+            campus: data.user.campus || prev.campus,
+            matricula: data.user.matricula || prev.matricula,
+            curso: data.user.curso || prev.curso,
+            role: data.user.role || prev.role,
+            bio: data.user.bio || prev.bio,
+          }));
+          setDynamoItem(data.user);
+        }
+        if (data?.imageUrl) {
+          setCurrentImageUrl(data.imageUrl);
+        }
+      })
+      .catch((err) => console.warn('Aviso ao carregar perfil:', err));
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, token, currentUser?.isDemo, customApiUrl]);
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;

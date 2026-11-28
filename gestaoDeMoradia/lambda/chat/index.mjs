@@ -1,133 +1,389 @@
 /**
- * Lambda da rota $default do API Gateway WebSocket (thyagochat).
- * Recebe a pergunta, consulta o Google Gemini e devolve a resposta ao
- * cliente via API de gerenciamento de conexões (PostToConnection).
- *
- * Config. recomendada: Timeout 60-90s, sem VPC (ou VPC com NAT).
- * Env: GEMINI_API_KEY, GEMINI_MODEL, GEMINI_FALLBACK_MODEL, GEMINI_TIMEOUT_MS
+ * Lambda do API Gateway WebSocket (chat.thyago.soneca.web.ufersa.dev.br).
+ * Protegido no $connect por Custom Authorizer validando exclusivamente JWT do AWS Cognito.
+ * Mantém memória conversacional persistente por usuário no DynamoDB + contexto do perfil/sistema,
+ * permitindo ao agente Gemini responder levando em consideração conversas anteriores.
  */
 import {
   ApiGatewayManagementApiClient,
   PostToConnectionCommand,
 } from "@aws-sdk/client-apigatewaymanagementapi";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import {
+  DynamoDBDocumentClient,
+  PutCommand,
+  GetCommand,
+  DeleteCommand,
+} from "@aws-sdk/lib-dynamodb";
 
-const MODELS = [
-  process.env.GEMINI_MODEL || "gemini-2.5-flash",
-  process.env.GEMINI_FALLBACK_MODEL,
-].filter(Boolean);
+const REGION = process.env.AWS_REGION || "us-east-1";
+const CONNECTIONS_TABLE = process.env.CONNECTIONS_TABLE || "ChatConnections";
+const DATA_TABLE = process.env.TABLE_NAME || "Thyago-message-2026.2";
+const MAX_MEMORY_MESSAGES = 24;
 
-const CALL_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS || 20000);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ddbDoc = DynamoDBDocumentClient.from(new DynamoDBClient({ region: REGION }));
 
-async function callGemini(model, question) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), CALL_TIMEOUT_MS);
+function getCallbackClient(event) {
+  if (process.env.CALLBACK_URL) {
+    return new ApiGatewayManagementApiClient({ endpoint: process.env.CALLBACK_URL });
+  }
+  const { domainName, stage } = event.requestContext;
+  const endpoint = domainName.includes("amazonaws.com")
+    ? `https://${domainName}/${stage}`
+    : `https://${domainName}`;
+  return new ApiGatewayManagementApiClient({ endpoint });
+}
+
+async function enviar(apiClient, connectionId, payload) {
   try {
-    const res = await fetch(url, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": process.env.GEMINI_API_KEY,
-      },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: "Você é o assistente do sistema Gestão de Moradia da UFERSA. Responda em português, de forma clara e objetiva." }],
-        },
-        contents: [{ role: "user", parts: [{ text: question }] }],
-        generationConfig: { maxOutputTokens: 1024 },
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      const err = new Error(data.error?.message || "Erro no Gemini");
-      err.status = res.status;
-      throw err;
-    }
-    return data.candidates?.[0]?.content?.parts?.map((p) => p.text).join("") || "(sem resposta)";
+    await apiClient.send(
+      new PostToConnectionCommand({
+        ConnectionId: connectionId,
+        Data: Buffer.from(JSON.stringify(payload)),
+      })
+    );
   } catch (err) {
-    if (err.name === "AbortError") {
-      const e = new Error(`Timeout de ${CALL_TIMEOUT_MS}ms`);
-      e.status = 504;
-      throw e;
-    }
-    if (!err.status) err.status = "rede";
-    throw err;
-  } finally {
-    clearTimeout(timer);
+    console.error("Erro ao enviar para conexao WebSocket:", err.name, err.message);
   }
 }
 
-async function askGemini(question) {
-  let lastErr;
-  for (const model of MODELS) {
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      try {
-        console.log(`Gemini: modelo ${model}, tentativa ${attempt}`);
-        return await callGemini(model, question);
-      } catch (err) {
-        lastErr = err;
-        console.warn(`Falha (${err.status}): ${err.message}`);
-        if (err.status === 404 || err.status === 504) break; // próximo modelo
-        if (![429, 500, 503, "rede"].includes(err.status)) throw err;
-        await sleep(1000 * attempt);
+function getUserIdentity(event) {
+  const auth = event.requestContext?.authorizer || {};
+  const email = (auth.email || auth.principalId || "").toLowerCase().trim();
+  const sub = auth.sub || auth.principalId || "usuario-autenticado";
+  const name = auth.name || auth.username || email || "Usuário UFERSA";
+  const groups = auth.groups || "";
+  const userKey = email || sub;
+  return { userKey, email, sub, name, groups };
+}
+
+async function loadUserContextAndMemory(userKey, email) {
+  const memoryKey = `chat_memory#${userKey}`;
+  let history = [];
+  let profile = null;
+  let sgmSummary = "";
+
+  try {
+    const [memRes, profRes, stateRes] = await Promise.all([
+      ddbDoc.send(new GetCommand({ TableName: DATA_TABLE, Key: { userId: memoryKey } })),
+      email
+        ? ddbDoc.send(new GetCommand({ TableName: DATA_TABLE, Key: { userId: email } }))
+        : Promise.resolve({ Item: null }),
+      ddbDoc.send(new GetCommand({ TableName: DATA_TABLE, Key: { userId: "sgm_app_state" } })),
+    ]);
+
+    if (Array.isArray(memRes.Item?.messages)) {
+      history = memRes.Item.messages;
+    }
+    if (profRes?.Item) {
+      profile = profRes.Item;
+    }
+    if (stateRes?.Item?.state) {
+      const st = stateRes.Item.state;
+      const roomsCount = Array.isArray(st.rooms) ? st.rooms.length : 0;
+      const resCount = Array.isArray(st.residents) ? st.residents.length : 0;
+      const openDemands = Array.isArray(st.demands)
+        ? st.demands.filter((d) => d.status !== "Resolvido").length
+        : 0;
+      const myResident = Array.isArray(st.residents) && email
+        ? st.residents.find((r) => r.email?.toLowerCase() === email.toLowerCase())
+        : null;
+
+      sgmSummary = `Resumo atual do SGM UFERSA: ${roomsCount} quartos cadastrados, ${resCount} moradores registrados, ${openDemands} demandas em aberto.`;
+      if (myResident) {
+        sgmSummary += ` Dados da vaga do morador logado: ${myResident.nome}, Matrícula ${myResident.matricula}, Curso ${myResident.curso}, ${myResident.quarto} (${myResident.camaId}) no ${myResident.campusNome}, Status ${myResident.status}, Termo assinado: ${myResident.termoAssinado ? "Sim" : "Não"}, Recadastramento: ${myResident.recadastramentoStatus}.`;
       }
     }
+  } catch (err) {
+    console.warn("Aviso ao carregar memoria do DynamoDB:", err.message);
   }
-  throw lastErr;
+
+  return { memoryKey, history, profile, sgmSummary };
+}
+
+async function saveMemory(memoryKey, userKey, messages) {
+  const trimmed = messages.slice(-MAX_MEMORY_MESSAGES);
+  await ddbDoc.send(
+    new PutCommand({
+      TableName: DATA_TABLE,
+      Item: {
+        userId: memoryKey,
+        owner: userKey,
+        messages: trimmed,
+        updatedAt: new Date().toISOString(),
+      },
+    })
+  );
+  return trimmed;
+}
+
+function buildContextualPrompt({ identity, profile, sgmSummary, history, question }) {
+  const partes = [
+    "Você é o Assistente Virtual inteligente do Sistema de Gestão de Moradias Estudantis da UFERSA (SGM - PROAE/COAE).",
+    "Responda sempre em português de forma clara, prestativa e objetiva.",
+    "IMPORTANTE: Você possui memória persistente no DynamoDB. Utilize as informações do perfil do usuário e o histórico das mensagens anteriores abaixo para lembrar nomes, preferências, quartos, demandas relatadas e fatos mencionados anteriormente pelo usuário.",
+  ];
+
+  const userDesc = [
+    `Usuário autenticado via AWS Cognito: ${profile?.nome || identity.name}`,
+    identity.email ? `E-mail: ${identity.email}` : null,
+    identity.groups ? `Grupo/Perfil Cognito: ${identity.groups}` : null,
+    profile?.curso ? `Curso: ${profile.curso}` : null,
+    profile?.matricula ? `Matrícula: ${profile.matricula}` : null,
+    profile?.campus ? `Campus: ${profile.campus}` : null,
+    profile?.bio ? `Bio: ${profile.bio}` : null,
+  ]
+    .filter(Boolean)
+    .join(" | ");
+
+  partes.push(`\n[DADOS DO USUÁRIO]\n${userDesc}`);
+
+  if (sgmSummary) {
+    partes.push(`\n[CONTEXTO DO SISTEMA]\n${sgmSummary}`);
+  }
+
+  if (history.length > 0) {
+    const formattedHistory = history
+      .slice(-16)
+      .map((m) => `${m.role === "user" ? "Usuário" : "Assistente"}: ${m.text}`)
+      .join("\n");
+    partes.push(`\n[MEMÓRIA DA CONVERSA ANTERIOR (${history.length} mensagens salvas no DynamoDB)]\n${formattedHistory}`);
+  } else {
+    partes.push("\n[MEMÓRIA DA CONVERSA ANTERIOR]\n(Nenhuma mensagem anterior registrada ainda para este usuário.)");
+  }
+
+  partes.push(`\n[NOVA MENSAGEM DO USUÁRIO]\nUsuário: ${question}\nAssistente:`);
+  return partes.join("\n");
+}
+
+// Chama a API Interactions do Gemini (configurada no ambiente)
+async function chamarGeminiInteractions(modelo, promptCompleto) {
+  try {
+    const r = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/interactions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": process.env.GEMINI_API_KEY,
+          "Api-Revision": "2026-05-20",
+        },
+        body: JSON.stringify({ model: modelo, input: promptCompleto }),
+        signal: AbortSignal.timeout(16000),
+      }
+    );
+
+    const data = await r.json();
+    if (!r.ok) {
+      console.log(`ERRO GEMINI INTERACTIONS (${modelo}):`, r.status, JSON.stringify(data).slice(0, 300));
+      return null;
+    }
+
+    const textoSteps = (data?.steps ?? [])
+      .filter((s) => s.type === "model_output")
+      .flatMap((s) => s.content ?? [])
+      .filter((c) => c.type === "text")
+      .map((c) => c.text)
+      .join("");
+
+    const textoOutputs = (data?.outputs ?? [])
+      .filter((o) => o.type === "text" || typeof o.text === "string")
+      .map((o) => o.text)
+      .join("");
+
+    const texto = textoSteps || textoOutputs || data?.output_text || "";
+    return texto || null;
+  } catch (e) {
+    console.log(`FALHA GEMINI INTERACTIONS (${modelo}):`, e.message);
+    return null;
+  }
+}
+
+// Fallback para generateContent caso modelo padrão seja usado
+async function chamarGeminiGenerateContent(modelo, promptCompleto) {
+  try {
+    const r = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": process.env.GEMINI_API_KEY,
+        },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: promptCompleto }] }],
+          generationConfig: { maxOutputTokens: 1024 },
+        }),
+        signal: AbortSignal.timeout(16000),
+      }
+    );
+    if (!r.ok) return null;
+    const data = await r.json();
+    return data.candidates?.[0]?.content?.parts?.map((p) => p.text).join("") || null;
+  } catch {
+    return null;
+  }
 }
 
 export const handler = async (event) => {
-  try {
-    const { connectionId, domainName, stage } = event.requestContext;
-    const endpoint = domainName.includes("amazonaws.com")
-      ? `https://${domainName}/${stage}`
-      : `https://${domainName}`;
-    const api = new ApiGatewayManagementApiClient({ endpoint });
+  const routeKey = event.requestContext?.routeKey;
+  const connectionId = event.requestContext?.connectionId;
+  const identity = getUserIdentity(event);
 
-    const send = async (payload) => {
-      try {
-        await api.send(new PostToConnectionCommand({
-          ConnectionId: connectionId,
-          Data: Buffer.from(JSON.stringify(payload)),
-        }));
-      } catch (err) {
-        console.error("Erro ao enviar ao cliente:", err.name, err.message);
-      }
-    };
-
-    let question = "";
+  if (routeKey === "$connect") {
     try {
-      question = (JSON.parse(event.body || "{}").message || "").trim();
-    } catch {
-      question = (event.body || "").trim();
+      await ddbDoc.send(
+        new PutCommand({
+          TableName: CONNECTIONS_TABLE,
+          Item: {
+            connectionId,
+            userKey: identity.userKey,
+            email: identity.email,
+            name: identity.name,
+            groups: identity.groups,
+            connectedAt: new Date().toISOString(),
+          },
+        })
+      );
+    } catch (e) {
+      console.warn("Aviso ao registrar $connect:", e.message);
     }
-
-    console.log("Mensagem recebida:", connectionId, "->", question);
-
-    if (!question) {
-      await send({ type: "error", message: "Mensagem vazia." });
-      return { statusCode: 200 };
-    }
-
-    await send({ type: "typing" });
-
-    try {
-      const answer = await askGemini(question);
-      console.log("Resposta do Gemini:", answer);
-      await send({ type: "answer", question, message: answer, timestamp: Date.now() });
-    } catch (err) {
-      console.error("Erro Gemini:", err.status, err.message);
-      await send({
-        type: "error",
-        message: err.status === 503 || err.status === 429
-          ? "O Gemini está sobrecarregado no momento. Tente novamente em instantes."
-          : `Falha ao consultar o Gemini (${err.status ?? "rede"}).`,
-      });
-    }
-  } catch (fatal) {
-    console.error("ERRO FATAL:", fatal);
+    return { statusCode: 200 };
   }
+
+  if (routeKey === "$disconnect") {
+    try {
+      await ddbDoc.send(
+        new DeleteCommand({
+          TableName: CONNECTIONS_TABLE,
+          Key: { connectionId },
+        })
+      );
+    } catch (e) {
+      console.warn("Aviso ao remover $disconnect:", e.message);
+    }
+    return { statusCode: 200 };
+  }
+
+  const apiClient = getCallbackClient(event);
+
+  // Caso o authorizer context não venha em $default, busca na tabela ChatConnections
+  if (!identity.email) {
+    try {
+      const conn = await ddbDoc.send(
+        new GetCommand({ TableName: CONNECTIONS_TABLE, Key: { connectionId } })
+      );
+      if (conn.Item) {
+        identity.userKey = conn.Item.userKey || identity.userKey;
+        identity.email = conn.Item.email || identity.email;
+        identity.name = conn.Item.name || identity.name;
+        identity.groups = conn.Item.groups || identity.groups;
+      }
+    } catch {}
+  }
+
+  let payload = {};
+  try {
+    payload = JSON.parse(event.body ?? "{}");
+  } catch {
+    payload = { action: "sendMessage", message: String(event.body || "") };
+  }
+
+  const action = payload.action || "sendMessage";
+  const { memoryKey, history, profile, sgmSummary } = await loadUserContextAndMemory(
+    identity.userKey,
+    identity.email
+  );
+
+  // Retornar histórico salvo na memória do DynamoDB ao abrir o chat
+  if (action === "getHistory") {
+    await enviar(apiClient, connectionId, {
+      type: "history",
+      userKey: identity.userKey,
+      memoryCount: history.length,
+      messages: history,
+    });
+    return { statusCode: 200 };
+  }
+
+  // Limpar memória conversacional do usuário no DynamoDB
+  if (action === "clearMemory") {
+    await ddbDoc.send(
+      new DeleteCommand({
+        TableName: DATA_TABLE,
+        Key: { userId: memoryKey },
+      })
+    );
+    await enviar(apiClient, connectionId, {
+      type: "memory_cleared",
+      memoryCount: 0,
+      message: "Memória da conversa limpa com sucesso no DynamoDB.",
+    });
+    return { statusCode: 200 };
+  }
+
+  const pergunta = String(payload.message ?? "").trim();
+  if (!pergunta) {
+    return { statusCode: 200 };
+  }
+
+  await enviar(apiClient, connectionId, { type: "typing" });
+
+  const promptCompleto = buildContextualPrompt({
+    identity,
+    profile,
+    sgmSummary,
+    history,
+    question: pergunta,
+  });
+
+  const modelos = [
+    ...new Set(
+      [
+        process.env.GEMINI_MODEL,
+        process.env.GEMINI_MODEL_FALLBACK,
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemma-4-26b-a4b-it",
+      ].filter(Boolean)
+    ),
+  ];
+
+  let resposta = null;
+  for (const modelo of modelos) {
+    resposta = await chamarGeminiInteractions(modelo, promptCompleto);
+    if (resposta) break;
+  }
+
+  if (!resposta) {
+    for (const fallbackModel of ["gemini-2.5-flash", "gemini-2.0-flash"]) {
+      resposta = await chamarGeminiGenerateContent(fallbackModel, promptCompleto);
+      if (resposta) break;
+    }
+  }
+
+  if (!resposta) {
+    await enviar(apiClient, connectionId, {
+      type: "error",
+      message: "O Gemini está indisponível no momento. Tente novamente em instantes.",
+    });
+    return { statusCode: 200 };
+  }
+
+  const nowIso = new Date().toISOString();
+  const updatedHistory = await saveMemory(memoryKey, identity.userKey, [
+    ...history,
+    { role: "user", text: pergunta, timestamp: nowIso },
+    { role: "assistant", text: resposta, timestamp: nowIso },
+  ]);
+
+  await enviar(apiClient, connectionId, {
+    type: "answer",
+    question: pergunta,
+    message: resposta,
+    memoryCount: updatedHistory.length,
+    timestamp: Date.now(),
+  });
+
   return { statusCode: 200 };
 };

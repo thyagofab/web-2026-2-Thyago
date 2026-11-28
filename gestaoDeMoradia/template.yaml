@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Stack SAM para Gestao de Moradia - Upload e Consulta de Perfil com S3, DynamoDB, API Gateway e Auth Federada/Cognito
+Description: Stack SAM para Gestao de Moradia - Persistencia REST (api.thyago.soneca.web.ufersa.dev.br) com S3, DynamoDB, API Gateway e AWS Cognito
 
 Parameters:
   BucketName:
@@ -11,25 +11,29 @@ Parameters:
     Type: String
     Default: Thyago-message-2026.2
     Description: Nome da Tabela DynamoDB
+  UserPoolId:
+    Type: String
+    Default: us-east-1_02yJNx6xh
+    Description: ID do User Pool do AWS Cognito
 
 Globals:
   Function:
-    Timeout: 20
+    Timeout: 25
     MemorySize: 256
     Runtime: nodejs20.x
 
 Resources:
-  # 1. API Gateway REST com CORS
+  # 1. API Gateway REST com CORS completo
   ProfileApi:
     Type: AWS::Serverless::Api
     Properties:
       StageName: prod
       Cors:
-        AllowMethods: "'GET,POST,PUT,OPTIONS'"
-        AllowHeaders: "'*'"
+        AllowMethods: "'GET,POST,PUT,DELETE,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization,X-Amz-Date,X-Api-Key,X-Amz-Security-Token'"
         AllowOrigin: "'*'"
 
-  # 2. Funcao Lambda para processar o perfil e imagem
+  # 2. Funcao Lambda para persistencia de perfil (S3 + DynamoDB), estado do SGM e criacao de membros Cognito
   ProfileFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -40,6 +44,7 @@ Resources:
         Variables:
           BUCKET_NAME: !Ref BucketName
           TABLE_NAME: !Ref TableName
+          USER_POOL_ID: !Ref UserPoolId
       Events:
         PutProfile:
           Type: Api
@@ -59,11 +64,32 @@ Resources:
             RestApiId: !Ref ProfileApi
             Path: /profile
             Method: get
+        GetState:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ProfileApi
+            Path: /state
+            Method: get
+        PutState:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ProfileApi
+            Path: /state
+            Method: put
+        PostMembers:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ProfileApi
+            Path: /members
+            Method: post
 
 Outputs:
   ApiEndpoint:
-    Description: URL Base do API Gateway para colocar no .env (VITE_API_GATEWAY_URL)
+    Description: URL Base do API Gateway
     Value: !Sub "https://${ProfileApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
+  CustomApiDomain:
+    Description: Dominio Customizado DNS da API de Persistencia
+    Value: "https://api.thyago.soneca.web.ufersa.dev.br"
   BucketName:
     Description: Nome do Bucket S3
     Value: !Ref BucketName

@@ -5,9 +5,10 @@
  */
 
 import { AuthenticationHelper, DateHelper } from 'amazon-cognito-identity-js';
-import BigInteger from 'amazon-cognito-identity-js/es/BigInteger.js';
+import bigIntPkg from 'amazon-cognito-identity-js/lib/BigInteger.js';
 import sha256Pkg from '@aws-crypto/sha256-js';
 
+const BigInteger = bigIntPkg.default || bigIntPkg;
 const Sha256 = sha256Pkg.Sha256 || sha256Pkg;
 
 const REGION = import.meta.env?.VITE_COGNITO_REGION || 'us-east-1';

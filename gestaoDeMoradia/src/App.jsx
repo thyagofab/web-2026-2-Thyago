@@ -20,6 +20,7 @@ import CadastrarMembroModal from './components/CadastrarMembroModal';
 import ProfileModal from './components/ProfileModal';
 import LoginView from './components/LoginView';
 import { useAuth } from './context/useAuth';
+import { fetchPersistedSgmState, persistSgmState } from './services/profileService';
 
 import {
   CAMPI,
@@ -65,7 +66,8 @@ function getTabFromPath(pathname) {
 }
 
 export default function App() {
-  const { currentUser, isAuthenticated, logout } = useAuth();
+  const { currentUser, authTokens, isAuthenticated, logout } = useAuth();
+  const activeToken = authTokens?.idToken || authTokens?.accessToken || '';
 
   // Estado do Perfil e Campus ativo
   const currentRole = currentUser?.role || null;
@@ -132,13 +134,53 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [currentRole, isAuthenticated]);
 
-  // Estados dos Dados Centrais
+  // Estados dos Dados Centrais (sincronizados com DynamoDB via api.thyago.soneca.web.ufersa.dev.br/state)
   const [rooms, setRooms] = useState(INITIAL_ROOMS);
   const [residents, setResidents] = useState(INITIAL_RESIDENTS);
   const [suplentes, setSuplentes] = useState(INITIAL_SUPLENTES);
   const [demands, setDemands] = useState(INITIAL_DEMANDS);
   const [campaigns] = useState(INITIAL_CAMPAIGNS);
   const [logs, setLogs] = useState(INITIAL_LOGS);
+  const [syncBadge, setSyncBadge] = useState('');
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let cancelled = false;
+    fetchPersistedSgmState({ token: activeToken })
+      .then((res) => {
+        if (cancelled || !res?.state) return;
+        const st = res.state;
+        if (Array.isArray(st.rooms)) setRooms(st.rooms);
+        if (Array.isArray(st.residents)) setResidents(st.residents);
+        if (Array.isArray(st.suplentes)) setSuplentes(st.suplentes);
+        if (Array.isArray(st.demands)) setDemands(st.demands);
+        if (Array.isArray(st.logs)) setLogs(st.logs);
+      })
+      .catch((err) => console.warn('Aviso ao buscar estado inicial na API:', err));
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, activeToken]);
+
+  const syncToCloud = (nextPartial, actionType) => {
+    const nextState = {
+      rooms: nextPartial.rooms ?? rooms,
+      residents: nextPartial.residents ?? residents,
+      suplentes: nextPartial.suplentes ?? suplentes,
+      demands: nextPartial.demands ?? demands,
+      logs: nextPartial.logs ?? logs,
+    };
+    setSyncBadge(`Salvando em api.thyago.soneca.web.ufersa.dev.br...`);
+    persistSgmState({ state: nextState, actionType, token: activeToken })
+      .then(() => {
+        setSyncBadge(`✓ Persistido no DynamoDB (${actionType})`);
+        setTimeout(() => setSyncBadge(''), 3500);
+      })
+      .catch((err) => {
+        console.warn('Falha ao sincronizar estado na API:', err);
+        setSyncBadge('');
+      });
+  };
 
   // Estados dos Modais
   const [termoModalOpen, setTermoModalOpen] = useState(false);
@@ -172,9 +214,10 @@ export default function App() {
 
   // Handler: Assinar Termo de Compromisso
   const handleAssinarTermo = (moradorId) => {
-    setResidents((prev) =>
-      prev.map((m) => (m.id === moradorId ? { ...m, termoAssinado: true } : m))
+    const nextResidents = residents.map((m) =>
+      m.id === moradorId ? { ...m, termoAssinado: true } : m
     );
+    setResidents(nextResidents);
 
     const targetMorador = residents.find((m) => m.id === moradorId);
     const newLog = {
@@ -185,66 +228,71 @@ export default function App() {
       detalhes: `Discente assinou eletronicamente o Termo de Moradia Estudantil para a vaga ${targetMorador?.camaId}.`,
       campus: targetMorador?.campusNome || 'Campus Mossoró',
     };
-    setLogs((prev) => [newLog, ...prev]);
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    syncToCloud({ residents: nextResidents, logs: nextLogs }, 'Termo Assinado');
   };
 
   // Handler: Confirmar Tomada de Posse Física
   const handleConfirmarPosse = (moradorId) => {
     const dataHoje = new Date().toLocaleDateString('pt-BR');
-    setResidents((prev) =>
-      prev.map((m) =>
-        m.id === moradorId
-          ? { ...m, status: 'Ativo', dataPosse: dataHoje, tempoPermanenciaSemestres: 1 }
-          : m
-      )
+    const nextResidents = residents.map((m) =>
+      m.id === moradorId
+        ? { ...m, status: 'Ativo', dataPosse: dataHoje, tempoPermanenciaSemestres: 1 }
+        : m
     );
+    setResidents(nextResidents);
 
     const targetMorador = residents.find((m) => m.id === moradorId);
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
-      usuario: 'gestor.coae (Equipe Administrativa)',
+      usuario: `${currentUser?.email || 'gestor.coae'} (Equipe Administrativa)`,
       tipoAcao: 'Registro de Posse Física',
       detalhes: `Confirmada posse física da vaga ${targetMorador?.camaId} pelo discente ${targetMorador?.nome}. Status alterado para Ativo.`,
       campus: targetMorador?.campusNome || 'Campus Mossoró',
     };
-    setLogs((prev) => [newLog, ...prev]);
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    syncToCloud({ residents: nextResidents, logs: nextLogs }, 'Posse Registrada');
   };
 
   // Handler: Alocar Suplente ou Convocado em Cama Livre
   const handleConfirmAllocate = (bedId, newStudent) => {
-    // 1. Adiciona o novo discente à lista de moradores
-    setResidents((prev) => [newStudent, ...prev]);
+    const nextResidents = [newStudent, ...residents];
+    setResidents(nextResidents);
 
-    // 2. Atualiza a cama no quarto para 'Ocupada'
-    setRooms((prev) =>
-      prev.map((room) => {
-        const hasBed = room.camas.some((c) => c.id === bedId);
-        if (!hasBed) return room;
-        return {
-          ...room,
-          camas: room.camas.map((cama) =>
-            cama.id === bedId
-              ? { ...cama, status: 'Ocupada', moradorId: newStudent.id }
-              : cama
-          ),
-        };
-      })
-    );
+    const nextRooms = rooms.map((room) => {
+      const hasBed = room.camas.some((c) => c.id === bedId);
+      if (!hasBed) return room;
+      return {
+        ...room,
+        camas: room.camas.map((cama) =>
+          cama.id === bedId
+            ? { ...cama, status: 'Ocupada', moradorId: newStudent.id }
+            : cama
+        ),
+      };
+    });
+    setRooms(nextRooms);
 
-    // 3. Remove de suplentes se presente
-    setSuplentes((prev) => prev.filter((s) => s.matricula !== newStudent.matricula));
+    const nextSuplentes = suplentes.filter((s) => s.matricula !== newStudent.matricula);
+    setSuplentes(nextSuplentes);
 
-    // 4. Log de auditoria
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
-      usuario: 'gestor.proae (Alocação de Vagas)',
+      usuario: `${currentUser?.email || 'gestor.proae'} (Alocação de Vagas)`,
       tipoAcao: 'Alocação de Discente em Vaga',
       detalhes: `Discente ${newStudent.nome} vinculado ao leito ${bedId} no quarto ${newStudent.quarto}. Termo de Compromisso emitido.`,
       campus: newStudent.campusNome,
     };
-    setLogs((prev) => [newLog, ...prev]);
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    syncToCloud(
+      { rooms: nextRooms, residents: nextResidents, suplentes: nextSuplentes, logs: nextLogs },
+      'Alocação de Vaga'
+    );
   };
 
   // Handler: Desligamento Formal de Morador e Liberação Imediata da Vaga
@@ -252,62 +300,63 @@ export default function App() {
     const targetMorador = residents.find((m) => m.id === moradorId);
     if (!targetMorador) return;
 
-    // 1. Atualiza o status do morador para 'Desligado'
-    setResidents((prev) =>
-      prev.map((m) =>
-        m.id === moradorId
-          ? { ...m, status: 'Desligado', camaId: 'Nenhuma (Desligado)' }
-          : m
-      )
+    const nextResidents = residents.map((m) =>
+      m.id === moradorId
+        ? { ...m, status: 'Desligado', camaId: 'Nenhuma (Desligado)' }
+        : m
     );
+    setResidents(nextResidents);
 
-    // 2. Libera a cama para 'Livre' imediatamente
-    setRooms((prev) =>
-      prev.map((room) => {
-        const hasBed = room.camas.some((c) => c.id === targetMorador.camaId);
-        if (!hasBed) return room;
-        return {
-          ...room,
-          camas: room.camas.map((cama) =>
-            cama.id === targetMorador.camaId
-              ? { ...cama, status: 'Livre', moradorId: null }
-              : cama
-          ),
-        };
-      })
-    );
+    const nextRooms = rooms.map((room) => {
+      const hasBed = room.camas.some((c) => c.id === targetMorador.camaId);
+      if (!hasBed) return room;
+      return {
+        ...room,
+        camas: room.camas.map((cama) =>
+          cama.id === targetMorador.camaId
+            ? { ...cama, status: 'Livre', moradorId: null }
+            : cama
+        ),
+      };
+    });
+    setRooms(nextRooms);
 
-    // 3. Registra em log de auditoria
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
-      usuario: 'gestor.coae (Comissão de Permanência)',
+      usuario: `${currentUser?.email || 'gestor.coae'} (Comissão de Permanência)`,
       tipoAcao: 'Desligamento de Morador',
       detalhes: `Morador ${targetMorador.nome} desligado. Motivo: ${motivo}. Parecer: ${justificativa || 'Nenhum'}. Vaga ${targetMorador.camaId} liberada para suplentes: ${notificarSuplente ? 'Sim' : 'Não'}.`,
       campus: targetMorador.campusNome,
     };
-    setLogs((prev) => [newLog, ...prev]);
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    syncToCloud({ rooms: nextRooms, residents: nextResidents, logs: nextLogs }, 'Desligamento');
   };
 
   // Handler: Cadastrar Novo Quarto (RF01 - Gestão de Infraestrutura)
   const handleConfirmCreateRoom = (novoQuarto) => {
-    setRooms((prev) => [...prev, novoQuarto]);
+    const nextRooms = [...rooms, novoQuarto];
+    setRooms(nextRooms);
 
     const campusNome = CAMPI.find((c) => c.id === novoQuarto.campusId)?.nome || novoQuarto.campusId;
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
-      usuario: 'gestor.proae (Infraestrutura)',
+      usuario: `${currentUser?.email || 'gestor.proae'} (Infraestrutura)`,
       tipoAcao: 'Cadastro de Novo Quarto',
       detalhes: `Quarto ${novoQuarto.numero} (${novoQuarto.ala}, ${novoQuarto.bloco}) cadastrado com ${novoQuarto.capacidade} leitos.`,
       campus: campusNome,
     };
-    setLogs((prev) => [newLog, ...prev]);
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    syncToCloud({ rooms: nextRooms, logs: nextLogs }, 'Novo Quarto');
   };
 
   // Handler: Salvar Nova Demanda
   const handleSaveDemand = (novaDemanda) => {
-    setDemands((prev) => [novaDemanda, ...prev]);
+    const nextDemands = [novaDemanda, ...demands];
+    setDemands(nextDemands);
 
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
@@ -317,54 +366,57 @@ export default function App() {
       detalhes: `Demanda ${novaDemanda.id} aberta (${novaDemanda.tipo}): "${novaDemanda.titulo}".`,
       campus: novaDemanda.campusNome,
     };
-    setLogs((prev) => [newLog, ...prev]);
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    syncToCloud({ demands: nextDemands, logs: nextLogs }, 'Nova Demanda');
   };
 
   // Handler: Atualizar Status de Demanda
   const handleUpdateDemandStatus = (demandId, newStatus, updatedDemandData) => {
-    setDemands((prev) =>
-      prev.map((d) => {
-        if (d.id !== demandId) return d;
-        if (updatedDemandData) return updatedDemandData;
-        return {
-          ...d,
-          status: newStatus,
-          dataAtualizacao: new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }),
-        };
-      })
-    );
+    const nextDemands = demands.map((d) => {
+      if (d.id !== demandId) return d;
+      if (updatedDemandData) return updatedDemandData;
+      return {
+        ...d,
+        status: newStatus,
+        dataAtualizacao: new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }),
+      };
+    });
+    setDemands(nextDemands);
 
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
-      usuario: 'gestor.coae (Atendimento)',
+      usuario: `${currentUser?.email || 'gestor.coae'} (Atendimento)`,
       tipoAcao: 'Status de Demanda Atualizado',
       detalhes: `Demanda ${demandId} teve seu status alterado para "${newStatus}".`,
       campus: 'Campus Mossoró',
     };
-    setLogs((prev) => [newLog, ...prev]);
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    syncToCloud({ demands: nextDemands, logs: nextLogs }, 'Demanda Atualizada');
   };
 
   // Handler: Processar Inadimplência do Recadastramento
   const handleApplyInadimplencia = () => {
-    setResidents((prev) =>
-      prev.map((r) => {
-        if (r.recadastramentoStatus === 'Pendente') {
-          return { ...r, recadastramentoStatus: 'Desligamento Pendente' };
-        }
-        return r;
-      })
+    const nextResidents = residents.map((r) =>
+      r.recadastramentoStatus === 'Pendente'
+        ? { ...r, recadastramentoStatus: 'Desligamento Pendente' }
+        : r
     );
+    setResidents(nextResidents);
 
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
-      usuario: 'sistema.regras (Agendador)',
+      usuario: `${currentUser?.email || 'sistema.regras'} (PROAE)`,
       tipoAcao: 'Inadimplência de Recadastramento',
       detalhes: 'Discentes inadimplentes com o prazo de recadastramento alterados para "Desligamento Pendente".',
       campus: 'Todos os Campi',
     };
-    setLogs((prev) => [newLog, ...prev]);
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    syncToCloud({ residents: nextResidents, logs: nextLogs }, 'Recadastramento');
   };
 
   // Handler: Alternar registro manual de Auxílio Transporte (Incompatibilidade)
@@ -373,53 +425,59 @@ export default function App() {
     if (!target) return;
     const novoValor = !target.acumulaAuxilioTransporte;
 
-    setResidents((prev) =>
-      prev.map((m) => {
-        if (m.id !== moradorId) return m;
-        return {
-          ...m,
-          acumulaAuxilioTransporte: novoValor,
-          statusAcademico: novoValor ? 'Conflito de Auxílio Transporte' : 'Regular',
-        };
-      })
-    );
+    const nextResidents = residents.map((m) => {
+      if (m.id !== moradorId) return m;
+      return {
+        ...m,
+        acumulaAuxilioTransporte: novoValor,
+        statusAcademico: novoValor ? 'Conflito de Auxílio Transporte' : 'Regular',
+      };
+    });
+    setResidents(nextResidents);
 
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
-      usuario: 'gestor.coae (Registro Manual de Benefício)',
+      usuario: `${currentUser?.email || 'gestor.coae'} (Registro Manual de Benefício)`,
       tipoAcao: 'Atualização de Auxílio Transporte',
       detalhes: `Registro de Auxílio Transporte alterado para ${novoValor ? 'Acúmulo Identificado' : 'Regular'} para ${target.nome}.`,
       campus: target.campusNome || 'Campus Mossoró',
     };
-    setLogs((prev) => [newLog, ...prev]);
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    syncToCloud({ residents: nextResidents, logs: nextLogs }, 'Auxílio Transporte');
   };
 
   // Handler: Cadastrar Novo Membro (Exclusivo PROAE)
   const handleMemberCreated = (newMember) => {
+    let nextSuplentes = suplentes;
     if (newMember.role === 'morador') {
       const newSuplente = {
+        id: `suplente-${Date.now()}`,
         matricula: newMember.matricula || `2026${Date.now().toString().slice(-6)}`,
         nome: newMember.nome,
         curso: newMember.curso || 'Curso de Graduação',
-        classificacaoEdital: suplentes.length + 1,
-        pontuacao: 85.0,
+        classificacaoEdital: `${suplentes.length + 1}º Suplente Cadastrado`,
+        contato: '(84) 99999-0000',
         email: newMember.email,
         campusId: newMember.campus,
         campusNome: newMember.campusNome,
       };
-      setSuplentes((prev) => [newSuplente, ...prev]);
+      nextSuplentes = [newSuplente, ...suplentes];
+      setSuplentes(nextSuplentes);
     }
 
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
       usuario: `${currentUser?.nome || 'Gestão PROAE'} (PROAE Central)`,
-      tipoAcao: 'Cadastro de Novo Membro',
-      detalhes: `Novo usuário ${newMember.nome} (${newMember.role.toUpperCase()}) cadastrado no sistema para o ${newMember.campusNome}.`,
+      tipoAcao: 'Cadastro de Novo Membro (Cognito)',
+      detalhes: `Novo usuário ${newMember.nome} (${newMember.role.toUpperCase()}) criado no AWS Cognito e cadastrado para o ${newMember.campusNome}.`,
       campus: newMember.campusNome,
     };
-    setLogs((prev) => [newLog, ...prev]);
+    const nextLogs = [newLog, ...logs];
+    setLogs(nextLogs);
+    syncToCloud({ suplentes: nextSuplentes, logs: nextLogs }, 'Novo Membro');
   };
 
   // Modais Openers
@@ -617,6 +675,12 @@ export default function App() {
         isOpen={profileModalOpen}
         onClose={() => setProfileModalOpen(false)}
       />
+
+      {syncBadge && (
+        <div className="fixed bottom-4 right-4 z-50 bg-slate-900 text-emerald-300 border border-slate-700 px-3.5 py-2 rounded-xl shadow-lg text-xs font-mono">
+          {syncBadge}
+        </div>
+      )}
 
     </div>
   );
