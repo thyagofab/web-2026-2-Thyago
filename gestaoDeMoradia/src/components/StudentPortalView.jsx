@@ -93,13 +93,13 @@ export default function StudentPortalView({
 
     if (currentUser?.trancamentoRegistrado) {
       setErroRecadastramento(
-        'RN03: Seu recadastramento está bloqueado devido a registro de trancamento de matrícula no semestre.'
+        'Seu recadastramento está bloqueado devido a registro de trancamento de matrícula no semestre.'
       );
       return;
     }
     if ((currentUser?.componentesMatriculados ?? 4) < 4) {
       setErroRecadastramento(
-        'RN01: É necessário comprovar matrícula em no mínimo 4 disciplinas antes de solicitar o recadastramento.'
+        'É necessário comprovar matrícula em no mínimo 4 disciplinas antes de solicitar o recadastramento.'
       );
       return;
     }

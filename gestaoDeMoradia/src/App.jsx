@@ -698,7 +698,7 @@ export default function App() {
       timestamp: new Date().toLocaleString('pt-BR'),
       usuario: `${currentUser?.email || 'gestor'} (Gestão)`,
       tipoAcao: 'Inadimplência de Recadastramento',
-      detalhes: 'Discentes inadimplentes com o prazo de recadastramento alterados para "Desligamento Pendente" (RN06).',
+      detalhes: 'Discentes inadimplentes com o prazo de recadastramento alterados para "Desligamento Pendente".',
       campus: CAMPUS_NAMES[campusScope] || 'Todos os Campi',
     };
     const nextLogs = [newLog, ...logs];

@@ -81,7 +81,7 @@ export default function AllocationsView({
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Controle do ciclo de convocação do discente, assinatura eletrônica do termo (RF02) e validação da posse física (RF03).
+            Controle do ciclo de convocação do discente, assinatura eletrônica do termo e confirmação da posse física.
           </p>
         </div>
 
@@ -106,7 +106,7 @@ export default function AllocationsView({
               </span>
             </div>
             <p className="text-xs text-slate-500 mb-4">
-              Discentes suplentes passam a integrar o sistema como Moradores no momento em que o Gestor efetiva sua alocação em uma vaga compatível (RF07).
+              Discentes suplentes passam a integrar o sistema como Moradores no momento em que a gestão efetiva sua alocação em uma vaga compatível.
             </p>
 
             <div className="space-y-3">
@@ -120,7 +120,7 @@ export default function AllocationsView({
                   return (
                     <div
                       key={sup.id || sup.matricula}
-                      className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center justify-between gap-3 text-xs"
+                      className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                     >
                       <div>
                         <strong className="text-slate-900 font-bold block">{sup.nome}</strong>
@@ -136,7 +136,7 @@ export default function AllocationsView({
                         {matchingBed ? (
                           <button
                             onClick={() => onOpenAllocate(matchingBed.cama, matchingBed.room, sup.id)}
-                            className="px-3 py-1.5 bg-ufersa-green-700 hover:bg-ufersa-green-800 text-white rounded-lg font-bold text-xs flex items-center gap-1 shadow-2xs cursor-pointer"
+                            className="w-full sm:w-auto justify-center px-3 py-1.5 bg-ufersa-green-700 hover:bg-ufersa-green-800 text-white rounded-lg font-bold text-xs flex items-center gap-1 shadow-2xs cursor-pointer"
                           >
                             <UserPlus className="w-3.5 h-3.5" />
                             Alocar em Vaga Livre
@@ -203,22 +203,22 @@ export default function AllocationsView({
         </div>
       </div>
 
-      {/* Seção 2: Moradores Aguardando Assinatura de Termo / Posse Física (RF02 & RF03) */}
+      {/* Seção 2: Moradores Aguardando Assinatura de Termo / Posse Física */}
       {aguardandoPosse.length > 0 && (
         <div className="bg-sky-50 border border-sky-200 rounded-2xl p-5 shadow-xs">
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2">
-              <Clock className="w-5 h-5 text-sky-700" />
+              <Clock className="w-5 h-5 text-sky-700 shrink-0" />
               <h2 className="text-sm font-bold text-sky-950">
                 Discentes Aguardando Posse Física ({aguardandoPosse.length})
               </h2>
             </div>
             <span className="text-xs bg-sky-200/70 text-sky-900 px-2.5 py-0.5 rounded-full font-bold">
-              Controle de Posse (RF03)
+              Entrega de Chaves
             </span>
           </div>
           <p className="text-xs text-sky-900/80 mb-3 leading-relaxed">
-            Conforme RF03, a equipe gestora registra a posse física e altera o status para <strong>&quot;Ativo&quot;</strong> assim que o discente assinar eletronicamente o Termo de Compromisso e receber as chaves.
+            A equipe gestora registra a posse física e altera o status para <strong>&quot;Ativo&quot;</strong> assim que o discente assinar eletronicamente o Termo de Compromisso e receber as chaves.
           </p>
 
           <div className="space-y-2">
@@ -269,23 +269,84 @@ export default function AllocationsView({
 
       {/* Seção 3: Residentes Ativos */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <span className="font-bold text-slate-800">
             Moradores Ativos com Posse Registrada ({ativos.length})
           </span>
-          <div className="relative">
+          <div className="relative w-full sm:w-64">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Filtrar por nome ou curso..."
-              className="pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs focus:outline-none"
+              className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs focus:outline-none"
             />
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Cards Mobile (< md) */}
+        <div className="divide-y divide-slate-100 md:hidden">
+          {ativos
+            .filter(
+              (a) =>
+                a.nome.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                a.curso.toLowerCase().includes(searchTerm.toLowerCase())
+            )
+            .map((morador) => (
+              <div key={morador.id} className="p-4 space-y-3 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <strong className="text-slate-900 font-bold block">{morador.nome}</strong>
+                    <span className="text-[11px] text-slate-500 font-mono">
+                      {morador.matricula} • {morador.curso}
+                    </span>
+                  </div>
+                  {morador.termoAssinado ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-ufersa-green-700 bg-ufersa-green-50 px-2 py-0.5 rounded border border-ufersa-green-200 shrink-0">
+                      <CheckCircle className="w-3 h-3 text-ufersa-green-600" />
+                      Assinado
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 shrink-0">
+                      Pendente
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                  <div>
+                    <span className="text-[11px] text-slate-400 block">Vaga</span>
+                    <strong className="text-slate-800">{morador.quarto} • {morador.camaId}</strong>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-400 block">Permanência</span>
+                    <strong className="text-slate-800">{morador.tempoPermanenciaSemestres} semestres</strong>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => onOpenTermo(morador)}
+                    className="flex-1 py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-ufersa-green-700" />
+                    Ver Termo
+                  </button>
+                  <button
+                    onClick={() => onOpenDesligamento(morador)}
+                    className="flex-1 py-2 px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <UserX className="w-3.5 h-3.5" />
+                    Desligar
+                  </button>
+                </div>
+              </div>
+            ))}
+        </div>
+
+        {/* Tabela Desktop (md+) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200 uppercase text-xs tracking-wider">
               <tr>

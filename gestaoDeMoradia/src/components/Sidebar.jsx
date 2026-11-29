@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Clock,
   MessageCircle,
+  X,
 } from 'lucide-react';
 
 export default function Sidebar({
@@ -159,17 +160,30 @@ export default function Sidebar({
       {/* Mobile Backdrop */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 bg-slate-900/60 z-30 lg:hidden backdrop-blur-xs transition-opacity"
+          className="fixed inset-0 bg-slate-900/60 z-40 lg:hidden backdrop-blur-xs transition-opacity"
           onClick={() => setMobileOpen(false)}
         />
       )}
 
       {/* Aside Container */}
       <aside
-        className={`fixed lg:static top-16 bottom-0 left-0 z-30 w-72 bg-white border-r border-slate-200 flex flex-col justify-between transform transition-transform duration-200 ease-in-out ${
+        className={`fixed lg:static inset-y-0 left-0 z-50 lg:z-auto w-72 shrink-0 bg-white border-r border-slate-200 flex flex-col justify-between transform transition-transform duration-200 ease-in-out ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
+        {/* Mobile Drawer Header */}
+        <div className="lg:hidden flex items-center justify-between px-4 py-3.5 bg-ufersa-blue-900 text-white border-b border-ufersa-blue-800">
+          <span className="text-sm font-black tracking-tight">Navegação SGM</span>
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            className="p-1.5 rounded-lg text-ufersa-blue-200 hover:text-white hover:bg-white/10 transition cursor-pointer"
+            aria-label="Fechar menu"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
         {/* Navigation List */}
         <div className="p-4 space-y-1.5 overflow-y-auto flex-1">
           <div className="px-3 py-2 text-xs font-bold text-slate-400 uppercase tracking-wider">

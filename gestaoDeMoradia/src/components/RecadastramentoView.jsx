@@ -71,13 +71,13 @@ export default function RecadastramentoView({
       e.preventDefault();
       if (possuiTrancamento) {
         setErroForm(
-          'RN03: Seu recadastramento está bloqueado devido a registro de trancamento de matrícula no semestre vigente.'
+          'Seu recadastramento está bloqueado devido a registro de trancamento de matrícula no semestre vigente.'
         );
         return;
       }
       if (matriculaInsuficiente) {
         setErroForm(
-          'RN01: É necessário comprovar matrícula em no mínimo 4 componentes curriculares na aba "Minha Situação Acadêmica" antes de renovar a vaga.'
+          'É necessário comprovar matrícula em no mínimo 4 componentes curriculares na aba "Minha Situação Acadêmica" antes de renovar a vaga.'
         );
         return;
       }
@@ -154,7 +154,7 @@ export default function RecadastramentoView({
         {/* Resumo de Requisitos do Próprio Discente */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-            <span className="text-slate-500 block">Minha Matrícula Ativa (RN01):</span>
+            <span className="text-slate-500 block">Minha Matrícula Ativa:</span>
             <strong
               className={`text-base font-black mt-1 block ${
                 matriculaInsuficiente ? 'text-rose-700' : 'text-ufersa-green-700'
@@ -166,7 +166,7 @@ export default function RecadastramentoView({
           </div>
 
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-            <span className="text-slate-500 block">Trancamento no Semestre (RN03):</span>
+            <span className="text-slate-500 block">Vínculo no Semestre:</span>
             <strong
               className={`text-base font-black mt-1 block ${
                 possuiTrancamento ? 'text-rose-700' : 'text-ufersa-green-700'
@@ -205,7 +205,7 @@ export default function RecadastramentoView({
               <Lock className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
               <div>
                 <strong className="text-sm font-bold text-rose-900 block">
-                  Recadastramento Bloqueado (RN03)
+                  Recadastramento Bloqueado
                 </strong>
                 <p className="mt-1 leading-relaxed">
                   Consta trancamento de matrícula no semestre vigente. Conforme o regimento da PROAE, não é permitida a renovação da vaga nesta condição. Procure a COAE do seu campus.
@@ -227,7 +227,7 @@ export default function RecadastramentoView({
           ) : (
             <form onSubmit={handleStudentSubmit} className="space-y-4 text-sm">
               <div className="p-4 bg-amber-50/60 rounded-xl border border-amber-200 text-xs text-amber-900 leading-relaxed">
-                <strong>Atenção (RN06):</strong> A não submissão deste formulário dentro do prazo estipulado altera automaticamente o status da vaga para <em>&quot;Desligamento Pendente&quot;</em>.
+                <strong>Importante:</strong> A não submissão deste formulário dentro do prazo estipulado altera automaticamente o status da vaga para <em>&quot;Desligamento Pendente&quot;</em>.
               </div>
 
               <label className="flex items-start gap-2.5 cursor-pointer">
@@ -344,20 +344,20 @@ export default function RecadastramentoView({
 
         <button
           onClick={handleProcessar}
-          className="px-3.5 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-xl text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-          title="Alterar discentes pendentes no prazo para Desligamento Pendente (RN06)"
+          className="px-3.5 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-xl text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+          title="Alterar discentes pendentes no prazo para Desligamento Pendente"
         >
           <ShieldAlert className="w-4 h-4" />
-          Processar Inadimplência de Recadastramento
+          Processar Inadimplência
         </button>
       </div>
 
       {processadoSucesso && (
         <div className="p-4 bg-rose-600 text-white rounded-2xl text-xs font-bold shadow-xs flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <CheckCircle className="w-5 h-5 text-white" />
+            <CheckCircle className="w-5 h-5 text-white shrink-0" />
             <span>
-              Processamento concluído! Discentes com recadastramento pendente foram enquadrados em &quot;Desligamento Pendente&quot; (RN06).
+              Processamento concluído! Discentes com recadastramento pendente foram enquadrados em &quot;Desligamento Pendente&quot;.
             </span>
           </div>
         </div>
@@ -444,7 +444,61 @@ export default function RecadastramentoView({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Cards Mobile (< md) */}
+        <div className="divide-y divide-slate-100 md:hidden">
+          {filteredResidents.map((morador) => {
+            const cumpreMatricula =
+              morador.componentesMatriculados >= 4 && !morador.trancamentoRegistrado;
+            return (
+              <div key={morador.id} className="p-4 space-y-3 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <strong className="text-slate-900 font-bold text-sm block">
+                      {morador.nome}
+                    </strong>
+                    <span className="text-slate-500 font-mono">
+                      {morador.matricula} · {morador.quarto} ({morador.camaId})
+                    </span>
+                  </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full font-bold border shrink-0 ${getStatusBadge(
+                      morador.recadastramentoStatus
+                    )}`}
+                  >
+                    {morador.recadastramentoStatus}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <span className={cumpreMatricula ? 'text-ufersa-green-700 font-semibold' : 'text-rose-700 font-bold'}>
+                    {morador.componentesMatriculados} componentes · {morador.campusNome}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {morador.recadastramentoStatus === 'Em Análise' && cumpreMatricula && (
+                      <button
+                        onClick={() => onApproveRecadastramento?.(morador.id)}
+                        className="px-3 py-1.5 bg-ufersa-green-700 text-white font-bold rounded-lg cursor-pointer"
+                      >
+                        Homologar
+                      </button>
+                    )}
+                    {(morador.recadastramentoStatus === 'Desligamento Pendente' ||
+                      (morador.recadastramentoStatus === 'Em Análise' && !cumpreMatricula)) && (
+                      <button
+                        onClick={() => onOpenDesligamento(morador)}
+                        className="px-3 py-1.5 bg-rose-700 text-white font-bold rounded-lg cursor-pointer"
+                      >
+                        Desligar
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Tabela Desktop (md+) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200 uppercase text-xs tracking-wider">
               <tr>

@@ -8,7 +8,7 @@ export const DEMO_ACCOUNTS = [
     nome: 'Coordenação Central PROAE',
     campus: 'todos',
     campusNome: 'Todos os Campi (PROAE Central)',
-    descricao: 'Conta Cognito (Grupo PROAE): acesso irrestrito multi-campi, auditoria, recadastramento e criação de membros.',
+    descricao: 'Coordenação Central (PROAE): gestão multi-campi, auditoria, recadastramento e cadastro de membros.',
   },
   {
     role: 'gestor_coae',
@@ -18,7 +18,7 @@ export const DEMO_ACCOUNTS = [
     nome: 'Gestão COAE - Campus Mossoró',
     campus: 'mossoro',
     campusNome: 'Campus Mossoró (Sede)',
-    descricao: 'Conta Cognito (Grupo COAE): gestão local de quartos, posses, demandas e conformidade do Campus Mossoró.',
+    descricao: 'Coordenação Local (COAE): gestão de quartos, posses, demandas e acompanhamento acadêmico do campus.',
   },
   {
     role: 'morador',
@@ -30,7 +30,7 @@ export const DEMO_ACCOUNTS = [
     campusNome: 'Campus Mossoró',
     matricula: '2022014589',
     curso: 'Ciência da Computação',
-    descricao: 'Conta Cognito (Grupo MORADOR): Portal do Morador, abertura de demandas 24h, perfil S3/DynamoDB e Chat IA.',
+    descricao: 'Portal do Morador: acompanhamento da vaga, abertura de demandas 24h, perfil e assistente virtual.',
   },
   {
     role: 'morador',
@@ -42,6 +42,6 @@ export const DEMO_ACCOUNTS = [
     campusNome: 'Campus Mossoró',
     matricula: '2024018877',
     curso: 'Administração',
-    descricao: 'Conta Cognito (Grupo MORADOR): recém-convocada (Aguardando Posse e Recadastramento Pendente) para teste de fluxo.',
+    descricao: 'Moradora recém-convocada (Aguardando Posse e Recadastramento Pendente) para validação de fluxo.',
   },
 ];

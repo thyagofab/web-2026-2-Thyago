@@ -56,31 +56,33 @@ export default function InfrastructureView({
     <div className="space-y-6">
       
       {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-black text-slate-900 tracking-tight">
-              Gestão de Infraestrutura e Vagas
-            </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-ufersa-green-100 text-ufersa-green-800 border border-ufersa-green-200">
-              {filteredRooms.length} Quartos Mapeados
-            </span>
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl font-black text-slate-900 tracking-tight">
+                Gestão de Infraestrutura e Vagas
+              </h1>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-ufersa-green-100 text-ufersa-green-800 border border-ufersa-green-200">
+                {filteredRooms.length} Quartos Mapeados
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-1">
+              Hierarquia de Campi, Alas (Feminina/Masculina), Quartos e Leitos com status de ocupação em tempo real.
+            </p>
           </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Hierarquia de Campi, Alas (Feminina/Masculina), Quartos e Leitos com status de ocupação em tempo real.
-          </p>
+
+          <button
+            onClick={onOpenNewRoom}
+            className="w-full sm:w-auto justify-center px-3.5 py-2 bg-ufersa-green-700 hover:bg-ufersa-green-800 text-white rounded-xl text-xs font-bold shadow-xs transition flex items-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Cadastrar Novo Quarto
+          </button>
         </div>
 
-        <button
-          onClick={onOpenNewRoom}
-          className="px-3.5 py-2 bg-ufersa-green-700 hover:bg-ufersa-green-800 text-white rounded-xl text-xs font-bold shadow-xs transition flex items-center gap-1.5 shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          Cadastrar Novo Quarto
-        </button>
-
         {/* Legenda de Status */}
-        <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2 text-xs font-medium">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-ufersa-green-50 text-ufersa-green-800 border border-ufersa-green-200">
             <span className="w-2 h-2 rounded-full bg-ufersa-green-500"></span> Livre (Disponível)
           </span>
