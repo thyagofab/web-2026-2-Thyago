@@ -23,7 +23,9 @@ const ISSUER = `https://cognito-idp.${REGION}.amazonaws.com/${USER_POOL_ID}`;
 // forcePathStyle evita erro de certificado SSL em buckets com ponto no nome (ex: thyago-profile-2026.2)
 const s3Client = new S3Client({ region: REGION, forcePathStyle: true });
 const ddbClient = new DynamoDBClient({ region: REGION });
-const docClient = DynamoDBDocumentClient.from(ddbClient);
+const docClient = DynamoDBDocumentClient.from(ddbClient, {
+  marshallOptions: { removeUndefinedValues: true },
+});
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
