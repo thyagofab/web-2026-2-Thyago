@@ -14,6 +14,7 @@ export default function DemandsView({
   const [filterStatus, setFilterStatus] = useState('todos');
   const [selectedDemandId, setSelectedDemandId] = useState(null);
   const [respostaTexto, setRespostaTexto] = useState('');
+  const [requestError, setRequestError] = useState('');
 
   // Isolamento estrito: Morador vê APENAS as próprias demandas; Gestor COAE vê apenas seu campus
   const scopedDemands = demands.filter((d) => {
@@ -39,7 +40,7 @@ export default function DemandsView({
   const selectedDemand =
     filteredDemands.find((d) => d.id === selectedDemandId) || filteredDemands[0] || null;
 
-  const handleAddResponse = (e) => {
+  const handleAddResponse = async (e) => {
     e.preventDefault();
     if (!respostaTexto.trim() || !selectedDemand) return;
 
@@ -57,8 +58,22 @@ export default function DemandsView({
       dataAtualizacao: new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }),
     };
 
-    onUpdateDemandStatus(selectedDemand.id, selectedDemand.status, updatedDemand);
-    setRespostaTexto('');
+    try {
+      await onUpdateDemandStatus(selectedDemand.id, selectedDemand.status, updatedDemand);
+      setRespostaTexto('');
+      setRequestError('');
+    } catch (error) {
+      setRequestError(error.message || 'Não foi possível enviar a mensagem.');
+    }
+  };
+
+  const handleStatusChange = async (demandId, status) => {
+    try {
+      await onUpdateDemandStatus(demandId, status);
+      setRequestError('');
+    } catch (error) {
+      setRequestError(error.message || 'Não foi possível atualizar o status.');
+    }
   };
 
   const getStatusBadge = (status) => {
@@ -78,6 +93,11 @@ export default function DemandsView({
 
   return (
     <div className="space-y-6">
+      {requestError && (
+        <p role="alert" className="rounded-lg bg-rose-50 p-3 text-xs font-semibold text-rose-700">
+          {requestError}
+        </p>
+      )}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
         <div>
@@ -210,7 +230,7 @@ export default function DemandsView({
                       {['Pendente', 'Em Análise', 'Em Atendimento', 'Resolvido'].map((st) => (
                         <button
                           key={st}
-                          onClick={() => onUpdateDemandStatus(selectedDemand.id, st)}
+                          onClick={() => handleStatusChange(selectedDemand.id, st)}
                           className={`px-2 py-1 rounded text-xs font-bold transition cursor-pointer ${
                             selectedDemand.status === st
                               ? 'bg-ufersa-green-800 text-white shadow-2xs'

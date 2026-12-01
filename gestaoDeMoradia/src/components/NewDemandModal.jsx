@@ -32,7 +32,7 @@ export default function NewDemandModal({
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
 
     const newErrors = {};
@@ -82,7 +82,13 @@ export default function NewDemandModal({
       respostas: [],
     };
 
-    onSaveDemand(novaDemanda);
+    try {
+      await onSaveDemand(novaDemanda);
+    } catch (error) {
+      setErrors({ submit: error.message || 'Não foi possível registrar a demanda.' });
+      return;
+    }
+
     setTitulo('');
     setDescricao('');
     setErrors({});
@@ -115,6 +121,11 @@ export default function NewDemandModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 text-sm">
+          {errors.submit && (
+            <p role="alert" className="rounded-lg bg-rose-50 p-3 text-xs font-semibold text-rose-700">
+              {errors.submit}
+            </p>
+          )}
           {!isStudent && scopedResidents.length > 0 && (
             <div>
               <label className="block font-bold text-slate-700 mb-1">

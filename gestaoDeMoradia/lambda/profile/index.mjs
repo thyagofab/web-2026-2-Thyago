@@ -10,8 +10,9 @@ import {
   DynamoDBDocumentClient,
   PutCommand,
   GetCommand,
+  UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
-import { createPublicKey, verify } from "node:crypto";
+import { createPublicKey, randomUUID, verify } from "node:crypto";
 
 const REGION = process.env.AWS_REGION || "us-east-1";
 const BUCKET_NAME = process.env.BUCKET_NAME || "thyago-profile-2026.2";
@@ -66,6 +67,7 @@ async function getUserInfo(event, body = {}) {
       userId: (claims.email || claims.sub || claims["cognito:username"]).toLowerCase(),
       email: (claims.email || "").toLowerCase(),
       nome: claims.name || claims["cognito:username"],
+      campus: claims["custom:campus"] || claims.campus || null,
       groups: claims["cognito:groups"] || [],
       verified: true,
     };
@@ -83,6 +85,7 @@ async function getUserInfo(event, body = {}) {
             userId: email || payload.sub || "thyago-usuario",
             email: email || `${payload.sub}@alunos.ufersa.edu.br`,
             nome: payload.name || payload.given_name || payload["cognito:username"] || "Usuário UFERSA",
+            campus: payload["custom:campus"] || payload.campus || null,
             groups: payload["cognito:groups"] || [],
             verified: Boolean(payload.verifiedCognito),
           };
@@ -107,6 +110,94 @@ async function getUserInfo(event, body = {}) {
     groups: [],
     verified: false,
   };
+}
+
+function apiResponse(statusCode, payload) {
+  return {
+    statusCode,
+    headers: CORS_HEADERS,
+    body: JSON.stringify(payload),
+  };
+}
+
+async function getDemandAccess(userInfo) {
+  if (!userInfo.verified || !userInfo.email) {
+    return { error: apiResponse(401, { error: "Autenticação Cognito obrigatória." }) };
+  }
+
+  const groups = new Set(
+    (Array.isArray(userInfo.groups) ? userInfo.groups : [userInfo.groups])
+      .filter(Boolean)
+      .map((group) => String(group).toUpperCase())
+  );
+  const isProae = groups.has("PROAE") || groups.has("ADMIN");
+  const isCoae = groups.has("COAE");
+  const isStudent = groups.has("MORADOR");
+  if (!isProae && !isCoae && !isStudent) {
+    return { error: apiResponse(403, { error: "Perfil sem acesso às demandas." }) };
+  }
+
+  const profileRes = await docClient.send(
+    new GetCommand({ TableName: TABLE_NAME, Key: { userId: userInfo.userId } })
+  );
+  const profile = profileRes.Item || {};
+  const campus = profile.campus || userInfo.campus || null;
+  if (isCoae && !campus) {
+    return {
+      error: apiResponse(403, {
+        error: "O perfil COAE não possui campus associado no DynamoDB.",
+      }),
+    };
+  }
+
+  return {
+    isCoae,
+    isProae,
+    isStudent,
+    userId: userInfo.userId,
+    campus,
+    nome: profile.nome || userInfo.nome || "Usuário UFERSA",
+    email: userInfo.email.toLowerCase(),
+    profile,
+  };
+}
+
+async function getStoredSgmState() {
+  const res = await docClient.send(
+    new GetCommand({
+      TableName: TABLE_NAME,
+      Key: { userId: "sgm_app_state" },
+    })
+  );
+  return res.Item?.state || {};
+}
+
+async function appendStoredDemand(demand, userInfo) {
+  const key = { userId: "sgm_app_state" };
+  await docClient.send(
+    new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: key,
+      UpdateExpression: "SET #state = if_not_exists(#state, :emptyState)",
+      ExpressionAttributeNames: { "#state": "state" },
+      ExpressionAttributeValues: { ":emptyState": {} },
+    })
+  );
+  await docClient.send(
+    new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: key,
+      UpdateExpression:
+        "SET #state.#demands = list_append(if_not_exists(#state.#demands, :emptyList), :newDemand), #updatedAt = :updatedAt, #updatedBy = :updatedBy",
+      ExpressionAttributeNames: { "#state": "state", "#demands": "demands" },
+      ExpressionAttributeValues: {
+        ":emptyList": [],
+        ":newDemand": [demand],
+        ":updatedAt": new Date().toISOString(),
+        ":updatedBy": userInfo.email || userInfo.userId,
+      },
+    })
+  );
 }
 
 async function resolveSignedProfileUrl(userId, storedKey) {
@@ -162,6 +253,226 @@ export const handler = async (event) => {
   const userId = userInfo.userId;
 
   try {
+    const demandPath = rawPath.match(/\/demands(?:\/([^/]+))?\/?$/);
+    if (demandPath) {
+      const access = await getDemandAccess(userInfo);
+      if (access.error) return access.error;
+
+      const demandId = demandPath[1] ? decodeURIComponent(demandPath[1]) : null;
+      if (method === "GET" && !demandId) {
+        const state = await getStoredSgmState();
+        let demands = Array.isArray(state.demands) ? state.demands : [];
+        if (access.isStudent) {
+          const myResident = Array.isArray(state.residents)
+            ? state.residents.find((resident) => resident.email?.toLowerCase() === access.email)
+            : null;
+          demands = demands.filter(
+            (demand) =>
+              demand.moradorEmail?.toLowerCase() === access.email ||
+              (myResident && demand.moradorId === myResident.id)
+          );
+        } else if (access.isCoae && !access.isProae) {
+          demands = demands.filter((demand) => demand.campusId === access.campus);
+        }
+        return apiResponse(200, {
+          demands,
+          scope: access.isProae
+            ? "proae_central"
+            : access.isCoae
+              ? "coae_campus"
+              : "morador_restrito",
+        });
+      }
+
+      if (method === "POST" && !demandId) {
+        const input = body.demand && typeof body.demand === "object" ? body.demand : body;
+        const titulo = String(input.titulo || "").trim();
+        const descricao = String(input.descricao || "").trim();
+        if (
+          titulo.length < 5 ||
+          titulo.length > 120 ||
+          descricao.length < 15 ||
+          descricao.length > 2000
+        ) {
+          return apiResponse(400, {
+            error: "Informe título (5–120 caracteres) e descrição (15–2000 caracteres) válidos.",
+          });
+        }
+
+        const state = await getStoredSgmState();
+        const residents = Array.isArray(state.residents) ? state.residents : [];
+        const inputEmail =
+          typeof input.moradorEmail === "string" ? input.moradorEmail.trim().toLowerCase() : "";
+        const isCurrentUser = inputEmail === access.email;
+        const residentId =
+          input.moradorId &&
+          input.moradorId !== access.profile.id &&
+          input.moradorId !== access.userId &&
+          input.moradorId !== access.email
+            ? input.moradorId
+            : null;
+        const residentEmail = inputEmail && !isCurrentUser ? inputEmail : null;
+        const resident = access.isStudent
+          ? residents.find((item) => item.email?.toLowerCase() === access.email)
+          : residents.find(
+              (item) =>
+                (residentId && item.id === residentId) ||
+                (residentEmail && item.email?.toLowerCase() === residentEmail)
+            );
+        if ((residentId || residentEmail) && !resident) {
+          return apiResponse(404, { error: "Morador vinculado à demanda não encontrado." });
+        }
+        if (
+          access.isCoae &&
+          !access.isProae &&
+          resident &&
+          resident.campusId !== access.campus
+        ) {
+          return apiResponse(403, {
+            error: "COAE só pode registrar demandas do próprio campus.",
+          });
+        }
+
+        const campusId = access.isStudent
+          ? resident?.campusId || access.campus
+          : access.isCoae && !access.isProae
+            ? access.campus
+            : resident?.campusId || input.campusId || access.campus;
+        if (!campusId) {
+          return apiResponse(409, { error: "Não foi possível determinar o campus da demanda." });
+        }
+
+        const now = new Date();
+        const dateLabel = now.toLocaleString("pt-BR", {
+          dateStyle: "short",
+          timeStyle: "short",
+        });
+        const demand = {
+          id: `DEM-${now.getFullYear()}-${randomUUID().slice(0, 8).toUpperCase()}`,
+          moradorId: resident?.id || (access.isStudent ? access.profile.id || access.email : ""),
+          moradorEmail: access.isStudent ? access.email : resident?.email || "",
+          moradorNome: resident?.nome || (access.isStudent ? access.nome : "Vistoria da gestão"),
+          matricula: resident?.matricula || (access.isStudent ? access.profile.matricula || "" : ""),
+          campusId,
+          campusNome:
+            resident?.campusNome ||
+            access.profile.campusNome ||
+            (campusId === "mossoro" ? "Campus Mossoró" : `Campus ${campusId}`),
+          quarto: resident?.quarto
+            ? `${resident.quarto}${resident.ala ? ` (${resident.ala})` : ""}`
+            : "Área Comum / Residência",
+          tipo: String(input.tipo || "Atendimento"),
+          titulo,
+          descricao,
+          prioridade: String(input.prioridade || "Média"),
+          status: "Pendente",
+          dataAbertura: dateLabel,
+          dataAtualizacao: dateLabel,
+          origem: access.isStudent
+            ? "Solicitação do Morador"
+            : "Vistoria In Loco (Gestor COAE/PROAE)",
+          respostas: [],
+        };
+        await appendStoredDemand(demand, userInfo);
+        return apiResponse(201, { message: "Demanda registrada com sucesso.", demand });
+      }
+
+      if (method === "PUT" && demandId) {
+        const requestedStatus = body.status;
+        const responseMessage =
+          typeof body.response === "string" ? body.response.trim() : "";
+        if (requestedStatus === undefined && !responseMessage) {
+          return apiResponse(400, {
+            error: "Informe um status ou uma mensagem para atualizar.",
+          });
+        }
+        if (access.isStudent && requestedStatus !== undefined) {
+          return apiResponse(403, {
+            error: "Moradores não podem alterar o status da demanda.",
+          });
+        }
+        const allowedStatuses = new Set([
+          "Pendente",
+          "Em Análise",
+          "Em Atendimento",
+          "Resolvido",
+        ]);
+        if (requestedStatus !== undefined && !allowedStatuses.has(requestedStatus)) {
+          return apiResponse(400, { error: "Status de demanda inválido." });
+        }
+        if (responseMessage.length > 2000) {
+          return apiResponse(400, { error: "A mensagem deve ter no máximo 2000 caracteres." });
+        }
+
+        const state = await getStoredSgmState();
+        const demands = Array.isArray(state.demands) ? state.demands : [];
+        const demandIndex = demands.findIndex((demand) => demand.id === demandId);
+        if (demandIndex === -1) {
+          return apiResponse(404, { error: "Demanda não encontrada." });
+        }
+        const currentDemand = demands[demandIndex];
+        if (access.isStudent && currentDemand.moradorEmail?.toLowerCase() !== access.email) {
+          return apiResponse(403, {
+            error: "Moradores só podem atualizar as próprias demandas.",
+          });
+        }
+        if (
+          access.isCoae &&
+          !access.isProae &&
+          currentDemand.campusId !== access.campus
+        ) {
+          return apiResponse(403, {
+            error: "COAE só pode atender demandas do próprio campus.",
+          });
+        }
+
+        const now = new Date();
+        const updatedDemand = {
+          ...currentDemand,
+          ...(requestedStatus !== undefined ? { status: requestedStatus } : {}),
+          ...(responseMessage
+            ? {
+                respostas: [
+                  ...(Array.isArray(currentDemand.respostas) ? currentDemand.respostas : []),
+                  {
+                    autor: access.isStudent ? `${access.nome} (Discente)` : access.nome,
+                    data: now.toLocaleString("pt-BR", {
+                      dateStyle: "short",
+                      timeStyle: "short",
+                    }),
+                    mensagem: responseMessage,
+                  },
+                ],
+              }
+            : {}),
+          dataAtualizacao: now.toLocaleString("pt-BR", {
+            dateStyle: "short",
+            timeStyle: "short",
+          }),
+        };
+        await docClient.send(
+          new UpdateCommand({
+            TableName: TABLE_NAME,
+            Key: { userId: "sgm_app_state" },
+            UpdateExpression:
+              `SET #state.#demands[${demandIndex}] = :demand, #updatedAt = :updatedAt, #updatedBy = :updatedBy`,
+            ExpressionAttributeNames: { "#state": "state", "#demands": "demands" },
+            ExpressionAttributeValues: {
+              ":demand": updatedDemand,
+              ":updatedAt": now.toISOString(),
+              ":updatedBy": userInfo.email || userInfo.userId,
+            },
+          })
+        );
+        return apiResponse(200, {
+          message: "Demanda atualizada com sucesso.",
+          demand: updatedDemand,
+        });
+      }
+
+      return apiResponse(405, { error: `Método ${method} não suportado para demandas.` });
+    }
+
     // =================================================================
     // ROTA /state : Persistência com isolamento de sigilo por perfil (RNF01)
     // =================================================================
@@ -250,14 +561,19 @@ export const handler = async (event) => {
           };
         }
 
-        let stateToSave = incomingState;
+        const existingRes = await docClient.send(
+          new GetCommand({ TableName: TABLE_NAME, Key: { userId: "sgm_app_state" } })
+        );
+        const existingState = existingRes.Item?.state;
+        const savedDemands = Array.isArray(existingState?.demands)
+          ? existingState.demands
+          : Array.isArray(incomingState.demands)
+            ? incomingState.demands
+            : [];
+        let stateToSave = { ...incomingState, demands: savedDemands };
 
         // Se for MORADOR, mescla de forma segura apenas o próprio registro e próprias demandas
         if (!isManager) {
-          const existingRes = await docClient.send(
-            new GetCommand({ TableName: TABLE_NAME, Key: { userId: "sgm_app_state" } })
-          );
-          const existingState = existingRes.Item?.state;
           if (existingState) {
             const incomingMe = Array.isArray(incomingState.residents)
               ? incomingState.residents.find((r) => r.email?.toLowerCase() === callerEmail)
@@ -282,25 +598,6 @@ export const handler = async (event) => {
                 })
               : [];
 
-            const myTargetId = mergedResidents.find(
-              (r) => r.email?.toLowerCase() === callerEmail
-            )?.id;
-
-            const otherDemands = Array.isArray(existingState.demands)
-              ? existingState.demands.filter(
-                  (d) =>
-                    d.moradorEmail?.toLowerCase() !== callerEmail &&
-                    (!myTargetId || d.moradorId !== myTargetId)
-                )
-              : [];
-            const myIncomingDemands = Array.isArray(incomingState.demands)
-              ? incomingState.demands.filter(
-                  (d) =>
-                    d.moradorEmail?.toLowerCase() === callerEmail ||
-                    (myTargetId && d.moradorId === myTargetId)
-                )
-              : [];
-
             const latestIncomingLog = Array.isArray(incomingState.logs)
               ? incomingState.logs[0]
               : null;
@@ -311,7 +608,7 @@ export const handler = async (event) => {
             stateToSave = {
               ...existingState,
               residents: mergedResidents,
-              demands: [...myIncomingDemands, ...otherDemands],
+              demands: savedDemands,
               logs: mergedLogs,
             };
           }

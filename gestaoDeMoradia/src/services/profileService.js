@@ -114,6 +114,55 @@ export async function fetchPersistedSgmState({ token } = {}) {
   return response.json().catch(() => null);
 }
 
+export async function fetchDemands({ token } = {}) {
+  const baseUrl = DEFAULT_API_BASE_URL.replace(/\/+$/, '');
+  const response = await fetch(`${baseUrl}/demands`, {
+    method: 'GET',
+    headers: {
+      ...buildAuthHeader(token),
+    },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || `Erro ${response.status} ao carregar demandas`);
+  }
+  return Array.isArray(data.demands) ? data.demands : [];
+}
+
+export async function createDemand({ demand, token }) {
+  const baseUrl = DEFAULT_API_BASE_URL.replace(/\/+$/, '');
+  const response = await fetch(`${baseUrl}/demands`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...buildAuthHeader(token),
+    },
+    body: JSON.stringify({ demand }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || `Erro ${response.status} ao criar demanda`);
+  }
+  return data;
+}
+
+export async function updateDemand({ id, changes, token }) {
+  const baseUrl = DEFAULT_API_BASE_URL.replace(/\/+$/, '');
+  const response = await fetch(`${baseUrl}/demands/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...buildAuthHeader(token),
+    },
+    body: JSON.stringify(changes),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || `Erro ${response.status} ao atualizar demanda`);
+  }
+  return data;
+}
+
 /**
  * Persiste alterações de dados do SGM no DynamoDB via PUT https://api.thyago.soneca.web.ufersa.dev.br/state
  */

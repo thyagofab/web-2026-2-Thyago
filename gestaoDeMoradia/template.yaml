@@ -15,6 +15,13 @@ Parameters:
     Type: String
     Default: us-east-1_02yJNx6xh
     Description: ID do User Pool do AWS Cognito
+  ApiCertificateArn:
+    Type: String
+    Description: ARN do certificado ACM regional para api.thyago.soneca.web.ufersa.dev.br (us-east-1)
+  HostedZoneId:
+    Type: String
+    Default: Z0070490XAZNU11TBAXF
+    Description: ID da zona hospedada Route 53 do domínio web.ufersa.dev.br
 
 Globals:
   Function:
@@ -32,6 +39,13 @@ Resources:
         AllowMethods: "'GET,POST,PUT,DELETE,OPTIONS'"
         AllowHeaders: "'Content-Type,Authorization,X-Amz-Date,X-Api-Key,X-Amz-Security-Token'"
         AllowOrigin: "'*'"
+      Domain:
+        DomainName: api.thyago.soneca.web.ufersa.dev.br
+        CertificateArn: !Ref ApiCertificateArn
+        EndpointConfiguration: REGIONAL
+        SecurityPolicy: TLS_1_2
+        Route53:
+          HostedZoneId: !Ref HostedZoneId
 
   # 2. Funcao Lambda para persistencia de perfil (S3 + DynamoDB), estado do SGM e criacao de membros Cognito
   ProfileFunction:
@@ -75,6 +89,24 @@ Resources:
           Properties:
             RestApiId: !Ref ProfileApi
             Path: /state
+            Method: put
+        GetDemands:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ProfileApi
+            Path: /demands
+            Method: get
+        PostDemands:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ProfileApi
+            Path: /demands
+            Method: post
+        PutDemand:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ProfileApi
+            Path: /demands/{id}
             Method: put
         PostMembers:
           Type: Api

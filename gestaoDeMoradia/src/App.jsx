@@ -24,6 +24,9 @@ import {
   fetchPersistedSgmState,
   persistSgmState,
   getProfileImage,
+  fetchDemands,
+  createDemand,
+  updateDemand,
 } from './services/profileService';
 
 import {
@@ -218,18 +221,27 @@ export default function App() {
             const mine = st.residents[0];
             setResidents([mine]);
           }
-          if (Array.isArray(st.demands)) {
-            setDemands(st.demands);
-          }
         } else {
           if (Array.isArray(st.rooms)) setRooms(st.rooms);
           if (Array.isArray(st.residents)) setResidents(st.residents);
           if (Array.isArray(st.suplentes)) setSuplentes(st.suplentes);
-          if (Array.isArray(st.demands)) setDemands(st.demands);
           if (Array.isArray(st.logs)) setLogs(st.logs);
         }
       })
       .catch((err) => console.warn('Aviso ao buscar estado inicial na API:', err));
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, activeToken, currentRole]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !activeToken) return;
+    let cancelled = false;
+    fetchDemands({ token: activeToken })
+      .then((items) => {
+        if (!cancelled) setDemands(items);
+      })
+      .catch((err) => console.warn('Aviso ao buscar demandas na API:', err));
     return () => {
       cancelled = true;
     };
@@ -628,17 +640,22 @@ export default function App() {
   };
 
   // Salvar Nova Demanda (Morador para si ou Gestor em vistoria)
-  const handleSaveDemand = (novaDemanda) => {
-    const nextDemands = [novaDemanda, ...demands];
+  const handleSaveDemand = async (novaDemanda) => {
+    const { demand: savedDemand } = await createDemand({
+      demand: novaDemanda,
+      token: activeToken,
+    });
+    if (!savedDemand) throw new Error('A API não retornou a demanda criada.');
+    const nextDemands = [savedDemand, ...demands];
     setDemands(nextDemands);
 
     const newLog = {
       id: `LOG-${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toLocaleString('pt-BR'),
-      usuario: `${novaDemanda.moradorNome} (${novaDemanda.origem})`,
+      usuario: `${savedDemand.moradorNome} (${savedDemand.origem})`,
       tipoAcao: 'Nova Demanda Registrada',
-      detalhes: `Demanda ${novaDemanda.id} aberta (${novaDemanda.tipo}): "${novaDemanda.titulo}".`,
-      campus: novaDemanda.campusNome,
+      detalhes: `Demanda ${savedDemand.id} aberta (${savedDemand.tipo}): "${savedDemand.titulo}".`,
+      campus: savedDemand.campusNome,
     };
     const nextLogs = [newLog, ...logs];
     setLogs(nextLogs);
@@ -646,24 +663,22 @@ export default function App() {
   };
 
   // Atualizar Status ou Adicionar Mensagem em Demanda
-  const handleUpdateDemandStatus = (demandId, newStatus, updatedDemandData) => {
+  const handleUpdateDemandStatus = async (demandId, newStatus, updatedDemandData) => {
     // Morador só pode anexar mensagem na própria demanda, nunca alterar o status gerencial
     if (currentRole === 'morador' && !updatedDemandData) return;
 
-    const nextDemands = demands.map((d) => {
-      if (d.id !== demandId) return d;
-      if (updatedDemandData) {
-        return {
-          ...updatedDemandData,
-          status: currentRole === 'morador' ? d.status : newStatus,
-        };
-      }
-      return {
-        ...d,
-        status: newStatus,
-        dataAtualizacao: new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }),
-      };
+    const changes = {};
+    if (currentRole !== 'morador') changes.status = newStatus;
+    const latestResponse = updatedDemandData?.respostas?.at(-1);
+    if (latestResponse?.mensagem) changes.response = latestResponse.mensagem;
+    const { demand: savedDemand } = await updateDemand({
+      id: demandId,
+      changes,
+      token: activeToken,
     });
+    if (!savedDemand) throw new Error('A API não retornou a demanda atualizada.');
+
+    const nextDemands = demands.map((d) => (d.id === demandId ? savedDemand : d));
     setDemands(nextDemands);
 
     const actionLabel =
@@ -674,7 +689,7 @@ export default function App() {
       usuario: `${currentUser?.email || 'usuario'} (${currentRole === 'morador' ? 'Morador' : 'Atendimento'})`,
       tipoAcao: actionLabel,
       detalhes: `Demanda ${demandId} atualizada (${newStatus}).`,
-      campus: currentStudentUser?.campusNome || 'Campus Mossoró',
+      campus: savedDemand.campusNome || currentStudentUser?.campusNome || 'Campus Mossoró',
     };
     const nextLogs = [newLog, ...logs];
     setLogs(nextLogs);
