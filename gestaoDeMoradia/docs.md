@@ -70,7 +70,7 @@ flowchart TD
 * **AWS Certificate Manager (ACM)**: Emissão e renovação automática de certificados digitais SSL/TLS públicos (`TLS 1.2`) validados via DNS para todos os subdomínios customizados (`www`, `api` e `chat`).
 
 ### 2.2. Hospedagem Frontend e Entrega de Conteúdo
-* **AWS Amplify Hosting & Amazon CloudFront**: Pipeline automatizado de build e entrega contínua (CI/CD) integrado ao repositório Git, distribuindo os artefatos estáticos com baixa latência, compressão e regras de roteamento SPA (`/<*>` → `/index.html`).
+* **AWS Amplify Hosting & Amazon CloudFront**: Pipeline automatizado de build e entrega contínua (CI/CD) integrado ao repositório Git, distribuindo os artefatos estáticos com baixa latência, compressão e rewrite das rotas SPA para `/index.html` com HTTP 200, preservando os recursos estáticos.
 * **React 19 + Vite + Tailwind CSS v4**: Interface responsiva *mobile-first* com controle de rotas por perfil (`gestor_proae`, `gestor_coae`, `morador`).
 
 ### 2.3. Autenticação, Autorização e Segurança (IAM / Cognito)

@@ -189,7 +189,12 @@ async function appendStoredDemand(demand, userInfo) {
       Key: key,
       UpdateExpression:
         "SET #state.#demands = list_append(if_not_exists(#state.#demands, :emptyList), :newDemand), #updatedAt = :updatedAt, #updatedBy = :updatedBy",
-      ExpressionAttributeNames: { "#state": "state", "#demands": "demands" },
+      ExpressionAttributeNames: {
+        "#state": "state",
+        "#demands": "demands",
+        "#updatedAt": "updatedAt",
+        "#updatedBy": "updatedBy",
+      },
       ExpressionAttributeValues: {
         ":emptyList": [],
         ":newDemand": [demand],
@@ -456,7 +461,12 @@ export const handler = async (event) => {
             Key: { userId: "sgm_app_state" },
             UpdateExpression:
               `SET #state.#demands[${demandIndex}] = :demand, #updatedAt = :updatedAt, #updatedBy = :updatedBy`,
-            ExpressionAttributeNames: { "#state": "state", "#demands": "demands" },
+            ExpressionAttributeNames: {
+              "#state": "state",
+              "#demands": "demands",
+              "#updatedAt": "updatedAt",
+              "#updatedBy": "updatedBy",
+            },
             ExpressionAttributeValues: {
               ":demand": updatedDemand,
               ":updatedAt": now.toISOString(),
